@@ -61,7 +61,14 @@ def main():
 
     cur.execute("SELECT COUNT(*), AVG(token_count) FROM documents;")
     count, avg_len = cur.fetchone()
-    print(f"Done when check -> rows: {count}, avg token_count: {avg_len:.1f}")
+
+    # SQL AVG() returns NULL when the table contains no rows.
+    avg_len = avg_len if avg_len is not None else 0.0
+
+    print(
+        f"Done when check -> rows: {count}, "
+        f"avg token_count: {avg_len:.1f}"
+    )
 
     cur.close()
     conn.close()
