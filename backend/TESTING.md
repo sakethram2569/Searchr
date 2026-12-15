@@ -423,4 +423,3 @@ The work also identified and fixed defects in autocomplete ranking, empty-corpus
 
 
 The resulting test suite has 97 locally verified passing tests and 98% statement coverage. The GitHub Actions workflow has also completed successfully.
-
