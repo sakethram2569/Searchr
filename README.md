@@ -1,220 +1,588 @@
-# Searchr
+# Searchr — A Full-Text Search Engine Built from Scratch
 
 ![Searchr Backend CI](https://github.com/sakethram2569/Searchr/actions/workflows/backend-tests.yml/badge.svg?branch=testing-engineering)
 
-A full-text search engine built from scratch — no Elasticsearch, no Lucene, no Solr. Searchr implements its own inverted index, BM25 ranking, Boolean query processing, phrase matching, trie-based autocomplete and BFS-based spell correction.
+A full-text search engine built from scratch — no Elasticsearch, no Lucene, no Solr.
 
-The project uses NLTK's **Reuters corpus** (10,788 financial news documents), stores the documents in PostgreSQL and builds a serialized in-memory search index.
+Searchr implements its own inverted index, BM25 ranking, Boolean query processing, positional phrase matching, Trie-based autocomplete and BFS-based spell correction.
 
-## Why Searchr?
+Built using **Python, FastAPI, PostgreSQL and React**, Searchr explores the fundamental algorithms and engineering decisions behind information retrieval systems.
 
-A search engine is more than a search box. A query passes through tokenization, indexing, candidate retrieval, ranking and result presentation.
+The project also includes a dedicated software-testing and performance-engineering layer with automated unit tests, API integration tests, randomized reference testing, mutation testing, performance benchmarks and continuous integration.
 
-Searchr implements this pipeline directly to explore how these components work, how they interact and what trade-offs their design introduces.
+---
 
-The project also includes a dedicated software-testing and performance-engineering layer: automated unit and API tests, independent reference implementations, randomized testing, mutation testing, benchmarks and continuous integration.
+## 1. Features
 
-## Features
+### Information Retrieval
 
-### Search and information retrieval
+- **Inverted Index:** Maps terms to posting lists containing document IDs, term frequencies and positional information.
+- **BM25 Ranking:** Implements probabilistic relevance ranking with term-frequency saturation and document-length normalization.
+- **Boolean Query Processing:** Implements AND, OR and NOT operations over sorted posting lists.
+- **Two-Pointer Algorithms:** Uses efficient two-pointer traversal for posting-list intersection and union.
+- **Multi-Term Query Processing:** Intersects shorter posting lists first to reduce intermediate result sizes.
+- **Exact Phrase Search:** Uses positional information to verify consecutive query terms.
+- **AND-First Retrieval with OR Fallback:** Attempts to retrieve documents matching all query terms before broadening the search.
+- **Phrase Ranking:** Uses consecutive query-term runs to provide an additional relevance signal.
 
-- **Inverted index with positional information** — maps terms to document postings containing document IDs, term frequency and token positions.
-- **BM25 ranking** — uses \(k_1=1.5\) and \(b=0.75\), with term-frequency saturation and document-length normalization.
-- **Boolean AND / OR / NOT**:
-  - `intersect()` implements AND with a two-pointer traversal over sorted posting lists.
-  - `union()` implements OR using a sorted two-pointer merge.
-  - `subtract()` implements exclusion using a hash set.
-  - `multi_and()` intersects the shortest posting lists first when processing three or more terms.
-- **AND-first retrieval with OR fallback** — retrieves documents matching all query terms first; falls back to OR when the AND result is empty.
-- **Exact phrase matching** — quoted phrases are checked using positional information in the inverted index.
-- **Phrase-adjacency ranking boost** — rewards documents containing longer consecutive runs of query terms in their original query order.
+### Query Assistance
 
-### Query assistance and presentation
+- **Trie-Based Autocomplete:** Generates prefix completions ranked by document frequency.
+- **Surface-Form Suggestions:** Displays original word forms instead of internally stemmed terms.
+- **Spell Correction:** Uses breadth-first search over the Trie, supporting insertion, deletion and substitution operations within a bounded edit distance.
+- **Highlighted Snippets:** Selects text windows that maximize query-term coverage.
+- **Document Highlighting:** Highlights matching terms in retrieved documents.
 
-- **Trie-based autocomplete** — returns suggestions ranked by document frequency, displaying surface words instead of internal stems.
-- **Spell correction** — performs breadth-first search over the trie using match, insertion, deletion and substitution operations, within edit distance two.
-- **Highlighted snippets** — selects a sliding window that maximizes distinct query-term coverage.
-- **Full-document highlighting** — uses the same position-based highlighting logic as search snippets.
-- **React frontend** — includes debounced autocomplete, pagination, light/dark theme detection, query-syntax help and a document-detail modal.
+### Frontend
 
-### Reliability and performance engineering
+- React-based search interface.
+- Debounced autocomplete.
+- Pagination.
+- Light and dark theme support.
+- Query-syntax assistance.
+- Document detail view.
 
-- **Automated pytest suite** — covers individual backend components and API-level integration behavior.
-- **Independent reference testing** — compares Boolean and phrase operations against separate, simpler reference implementations.
-- **Deterministic randomized tests** — uses fixed seeds to make randomized correctness checks reproducible.
-- **Mutation testing** — uses mutmut to assess whether tests detect intentionally introduced code changes.
-- **Performance benchmarks** — measures posting-list operations and API search latency across synthetic corpus sizes.
-- **Continuous integration** — GitHub Actions installs dependencies, downloads required NLTK data and runs tests with coverage reporting.
+---
 
-## Architecture
+## 2. Architecture
 
-### Folder structure
+Searchr follows a traditional information retrieval pipeline:
 
 ```text
-Searchr/
-├── .github/
-│   └── workflows/
-│       └── backend-tests.yml       # GitHub Actions CI workflow
-│
-├── backend/
-│   ├── benchmarks/
-│   │   ├── benchmark_postings.py   # Posting-list microbenchmarks
-│   │   └── benchmark_search_api.py # API-level search benchmarks
-│   │
-│   ├── manual_checks/              # Original manual verification scripts
-│   │
-│   ├── tests/
-│   │   ├── unit/
-│   │   │   ├── test_bm25.py
-│   │   │   ├── test_boolean.py
-│   │   │   ├── test_boolean_reference.py
-│   │   │   ├── test_indexer.py
-│   │   │   ├── test_ingest.py
-│   │   │   ├── test_phrase_filter.py
-│   │   │   ├── test_phrase_ranking.py
-│   │   │   ├── test_query_parser.py
-│   │   │   ├── test_snippet.py
-│   │   │   ├── test_spellcheck.py
-│   │   │   ├── test_tokenizer.py
-│   │   │   └── test_trie.py
-│   │   │
-│   │   └── integration/
-│   │       └── test_api.py         # FastAPI endpoint integration tests
-│   │
-│   ├── bm25.py                     # BM25 scoring and IDF
-│   ├── boolean_query.py            # AND, OR, NOT and phrase operations
-│   ├── download_data.py            # NLTK corpus and tokenizer data
-│   ├── indexer.py                  # Inverted-index construction
-│   ├── ingest.py                   # Reuters document ingestion
-│   ├── main.py                     # FastAPI application and endpoints
-│   ├── query_parser.py             # Query syntax parsing
-│   ├── snippet.py                  # Snippet generation and highlighting
-│   ├── spellcheck.py               # Trie-based BFS spell correction
-│   ├── tokenizer.py                # Tokenization and stemming
-│   ├── trie.py                     # Prefix trie and autocomplete
-│   ├── pytest.ini                  # Pytest configuration
-│   ├── pyproject.toml              # Mutation-testing configuration
-│   ├── requirements.txt            # Runtime dependencies
-│   └── requirements-dev.txt        # Test and development dependencies
-│
-├── frontend/
-│   └── src/
-│       ├── App.jsx
-│       ├── App.css
-│       ├── api.js
-│       └── main.jsx
-│
-├── .gitignore
-└── README.md
+                       User Query
+                           |
+                           v
+                     Query Parsing
+                           |
+                           v
+                        Tokenizer
+                           |
+                           v
+                    Query Processing
+                           |
+                 +---------+---------+
+                 |                   |
+                 v                   v
+           Posting Lists        Phrase Filter
+                 |                   |
+                 +---------+---------+
+                           |
+                           v
+                      BM25 Ranking
+                           |
+                           v
+                   Snippet Generation
+                           |
+                           v
+                    FastAPI Response
+                           |
+                           v
+                    React Frontend
 ```
 
-The generated `index.pkl`, environment files and local caches are not committed to the repository.
+### Core Components
 
-## Query syntax
+| Module | Responsibility |
+|---|---|
+| `tokenizer.py` | Tokenization, normalization, stopword removal and stemming |
+| `indexer.py` | Inverted-index construction |
+| `bm25.py` | BM25 scoring and IDF calculation |
+| `boolean_query.py` | AND, OR, NOT and phrase operations |
+| `query_parser.py` | Query syntax parsing |
+| `trie.py` | Prefix Trie and autocomplete |
+| `spellcheck.py` | BFS-based spelling correction |
+| `snippet.py` | Snippet generation and highlighting |
+| `ingest.py` | Reuters document ingestion |
+| `main.py` | FastAPI application and API endpoints |
 
-The search box supports free-text terms, exact phrases and exclusions.
+### Index Structure
+
+The inverted index stores information for each term, including:
+
+- Document frequency.
+- Posting lists.
+- Term frequency per document.
+- Token positions for phrase processing.
+
+The index is serialized into `index.pkl` and loaded by the backend application.
+
+---
+
+## 3. Query Syntax
+
+Searchr supports free-text queries, exact phrases and term exclusions.
 
 | Syntax | Meaning | Example |
 |---|---|---|
 | `word1 word2` | AND matching first, with OR fallback | `oil price` |
-| `"word1 word2"` | Exact phrase | `"trade deficit"` |
+| `"word1 word2"` | Exact phrase matching | `"trade deficit"` |
 | `-word` | Excludes documents containing a term | `-japan` |
 
-These can be combined:
+These operators can be combined:
 
 ```text
 "interest rate" -japan hike
 ```
 
-This query requires the exact phrase `"interest rate"`, excludes documents containing `japan` and uses `hike` as an additional ranking signal.
+This query searches for the exact phrase, excludes documents containing `japan` and includes `hike` as an additional search term.
 
-A quoted phrase that has no exact positional match falls back to the unfiltered candidate set rather than automatically producing zero results. Exclusions remain unconditional filters.
+---
 
-## API reference
+## 4. API Reference
+
+The backend exposes the following endpoints.
 
 ### `GET /search`
 
-| Parameter | Type | Default | Validation |
-|---|---|---:|---|
-| `q` | string | Required | Search query |
-| `page` | integer | 1 | Must be at least 1 |
-| `size` | integer | 10 | 1–100 |
+Searches the index and returns ranked documents.
 
-Returns ranked results, highlighted snippets, total result count, pagination information, query execution time and an optional corrected query.
+| Parameter | Type | Default | Constraint |
+|---|---|---:|---|
+| `q` | String | Required | Search query |
+| `page` | Integer | 1 | Minimum 1 |
+| `size` | Integer | 10 | Between 1 and 100 |
+
+The response includes ranked results, highlighted snippets, total results, pagination information, query execution time and an optional corrected query.
 
 ### `GET /autocomplete`
 
-| Parameter | Type | Default | Validation |
-|---|---|---:|---|
-| `prefix` | string | Required | Prefix to complete |
-| `limit` | integer | 8 | 1–50 |
+Returns prefix-based autocomplete suggestions.
 
-Returns autocomplete suggestions ranked by document frequency.
+| Parameter | Type | Default | Constraint |
+|---|---|---:|---|
+| `prefix` | String | Required | Search prefix |
+| `limit` | Integer | 8 | Between 1 and 50 |
 
 ### `GET /document/{doc_id}`
 
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `doc_id` | path integer | Required | Document identifier |
-| `q` | query string | Empty | Optional query for highlighting |
+Retrieves a document and its highlighted content.
 
-Returns the document title and content. Returns HTTP 404 when the requested document does not exist.
+An optional query can be supplied to highlight matching terms.
 
-## Software testing
+A missing document returns HTTP 404.
 
-The backend uses **pytest** for automated unit and integration testing.
+---
 
-### Test organization
+## 5. Folder Structure
 
-**Unit tests** verify individual modules, including BM25 scoring, Boolean operations, index construction, ingestion, query parsing, phrase matching, snippets, spell correction, tokenization and Trie autocomplete.
+The following structure describes the backend, frontend, testing and benchmarking components.
 
-**Integration tests** use FastAPI's `TestClient` to exercise actual API routes. Database operations are isolated using fake connections and cursors, while temporary indexes make the tests independent of a locally built production index.
+```text
+Searchr/
+│
+├── .github/
+│   └── workflows/
+│       └── backend-tests.yml       # GitHub Actions CI: installs dependencies,
+│                                   # downloads NLTK data, runs pytest + coverage
+│
+├── backend/
+│   │
+│   ├── benchmarks/
+│   │   ├── __init__.py
+│   │   ├── benchmark_postings.py   # Microbenchmarks for Boolean intersection
+│   │   │                           # and union over sorted posting lists
+│   │   └── benchmark_search_api.py # API-level benchmark across synthetic
+│   │                               # corpus sizes using a mocked database
+│   │
+│   ├── manual_checks/              # Original standalone manual verification
+│   │   └── manual_*.py             # Scripts retained separately from pytest
+│   │
+│   ├── tests/
+│   │   │
+│   │   ├── unit/
+│   │   │   ├── test_bm25.py        # BM25 IDF, scoring, normalization,
+│   │   │   │                       # unknown terms and missing postings
+│   │   │   ├── test_boolean.py     # Intersection, union, subtraction,
+│   │   │   │                       # multi-term AND and input immutability
+│   │   │   ├── test_boolean_reference.py
+│   │   │   │                       # Randomized comparison against independent
+│   │   │   │                       # set-based reference implementations
+│   │   │   │                       # and pointer-traversal complexity checks
+│   │   │   ├── test_indexer.py     # Index construction, term positions,
+│   │   │   │                       # document frequencies, serialization
+│   │   │   │                       # and empty-corpus handling
+│   │   │   ├── test_ingest.py      # Reuters ingestion, mocked PostgreSQL,
+│   │   │   │                       # title extraction and empty-corpus handling
+│   │   │   ├── test_phrase_filter.py
+│   │   │   │                       # Exact phrase filtering and fallback behavior
+│   │   │   ├── test_phrase_ranking.py
+│   │   │   │                       # Phrase-adjacency ranking and randomized
+│   │   │   │                       # comparison against a brute-force reference
+│   │   │   ├── test_query_parser.py
+│   │   │   │                       # Quoted phrases, exclusions and free text
+│   │   │   ├── test_snippet.py     # Sliding-window snippet generation
+│   │   │   │                       # and position-based highlighting
+│   │   │   ├── test_spellcheck.py  # BFS spell correction, edit operations,
+│   │   │   │                       # edit-distance limits and candidate ranking
+│   │   │   ├── test_tokenizer.py  # Tokenization, normalization and stemming
+│   │   │   └── test_trie.py        # Prefix completion, frequency ranking,
+│   │   │                           # limits and autocomplete edge cases
+│   │   │
+│   │   └── integration/
+│   │       └── test_api.py         # FastAPI TestClient integration tests:
+│   │                               # search, pagination, autocomplete,
+│   │                               # phrases, exclusions, spell correction,
+│   │                               # highlighting and HTTP error responses
+│   │
+│   ├── download_data.py            # Downloads NLTK Reuters corpus and required
+│   │                               # linguistic resources
+│   ├── ingest.py                   # Loads the 10,788 Reuters documents into
+│   │                               # the PostgreSQL documents table
+│   ├── tokenizer.py                # Lowercases, normalizes, removes stopwords
+│   │                               # and applies Porter stemming
+│   │                               # tokenize_with_surface() preserves original
+│   │                               # word forms for display purposes
+│   ├── indexer.py                  # Reads documents from PostgreSQL and builds
+│   │                               # the inverted index:
+│   │                               # term -> postings {doc_id, positions, tf}
+│   │                               # Also calculates doc_lengths, term_doc_freq,
+│   │                               # avg_dl and term_display_form
+│   │
+│   ├── bm25.py                     # BM25 scoring: precompute_idf() and
+│   │                               # score_document(), k1=1.5, b=0.75
+│   ├── boolean_query.py            # intersect() (AND), union() (OR),
+│   │                               # subtract() (NOT), multi_and()
+│   │                               # phrase_run_length() and phrase filtering
+│   ├── query_parser.py             # Parses raw query strings into quoted
+│   │                               # phrases, excluded words and free text
+│   ├── trie.py                     # Prefix Trie for autocomplete, ranked by
+│   │                               # document frequency and storing display forms
+│   ├── spellcheck.py               # BFS over the Trie within edit distance <= 2
+│   │                               # supports insertion, deletion and substitution
+│   ├── snippet.py                  # Sliding-window snippet generation and
+│   │                               # full-document position-based highlighting
+│   ├── main.py                     # FastAPI application; loads index.pkl and
+│   │                               # PostgreSQL connection pool at startup
+│   │                               # GET /search, /autocomplete, /document/{id}
+│   │
+│   ├── pytest.ini                  # Pytest configuration: test discovery,
+│   │                               # test paths and Python import paths
+│   ├── pyproject.toml              # mutmut mutation-testing configuration:
+│   │                               # selected source files and test selection
+│   ├── requirements.txt            # Runtime dependencies
+│   ├── requirements-dev.txt        # Runtime + pytest, coverage and mutation
+│   │                               # testing development dependencies
+│   │
+│   └── TESTING.md                  # Detailed testing methodology and results
+│                                   # (include if this file is present)
+│
+├── frontend/
+│   └── src/
+│       ├── App.jsx                 # Main React application: search interface,
+│       │                           # debounced autocomplete, pagination,
+│       │                           # query help and document-detail modal
+│       ├── App.css                 # Application styling and responsive layout
+│       ├── api.js                  # API client pointing to the FastAPI backend
+│       └── main.jsx                # React application entry point
+│
+├── .gitignore                      # Excludes virtual environments, .env files,
+│                                   # generated indexes and testing artifacts
+└── README.md                       # Project overview and documentation
+```
 
-### Correctness testing
+### Generated Locally (Not Committed)
+
+- `index.pkl` — serialized inverted index, generated by `indexer.py`.
+- `.env` — local PostgreSQL configuration.
+- `venv/` — Python virtual environment.
+- `.pytest_cache/`, `.coverage`, `coverage.xml` — testing artifacts.
+- `.mutmut-cache/` — mutation-testing cache.
+
+---
+
+## 6. Software Testing and Quality Engineering
+
+A major part of the project was extending the backend with a structured and reproducible testing system.
+
+The test suite uses **pytest**, FastAPI's `TestClient`, independent reference implementations, randomized testing and mutation testing.
+
+### Test Architecture
+
+The test suite is organized into unit and integration tests.
+
+**Unit tests** verify individual components, including:
+
+- BM25 scoring, IDF and document-length normalization.
+- Boolean intersection, union and subtraction.
+- Inverted-index construction.
+- Document ingestion.
+- Query parsing.
+- Exact phrase matching and ranking.
+- Snippet generation and highlighting.
+- Spell correction.
+- Tokenization and stemming.
+- Trie autocomplete.
+
+**Integration tests** exercise actual FastAPI routes through `TestClient`.
+
+Database interactions are isolated using fake connections and cursors. Tests construct temporary indexes rather than depending on a pre-existing production index.
+
+### Correctness and Edge-Case Testing
 
 The test suite includes:
 
-- Empty-input and boundary-condition tests.
-- Missing posting-list and unknown-term cases.
-- Query parsing and exact phrase edge cases.
-- API validation, pagination and missing-document behavior.
-- Randomized comparisons against independent reference implementations.
+- Empty inputs and empty corpora.
+- Unknown query terms.
+- Missing posting-list entries.
+- Multiple query terms.
+- Invalid pagination parameters.
+- Missing documents.
+- Prefixes that are not complete Trie entries.
+- Zero and negative autocomplete limits.
+- Phrase queries with missing terms.
 
-The Boolean reference tests compare posting-list operations against set-based results. Phrase-ranking tests compare the optimized implementation against a brute-force reference over token sequences. Randomized tests use fixed seeds for reproducibility.
+### Independent Reference Testing
 
-### Coverage
+To test algorithmic correctness beyond individual examples, independent reference implementations were introduced.
+
+**Boolean operations:** Posting-list intersection and union are compared against set-based reference implementations using deterministic randomized inputs.
+
+**Phrase ranking:** The optimized phrase-processing implementation is compared against an independent brute-force token-stream implementation.
+
+Fixed random seeds make these tests reproducible.
+
+### Test Coverage
 
 Latest verified local result:
 
 | Metric | Result |
 |---|---:|
-| Tests passed | 97 |
+| Total tests passed | **97** |
 | Statements measured | 472 |
-| Statements missed | 8 |
-| Statement coverage | **98%** |
+| Statements not covered | 8 |
+| Overall statement coverage | **98%** |
 
 Six modules achieved 100% statement coverage:
 
-`bm25.py`, `boolean_query.py`, `main.py`, `query_parser.py`, `tokenizer.py` and `trie.py`.
+- `bm25.py`
+- `boolean_query.py`
+- `main.py`
+- `query_parser.py`
+- `tokenizer.py`
+- `trie.py`
 
-Coverage is measured with `pytest-cov`. The reported result is from the local Windows 11, Python 3.13.2 environment.
+Coverage is measured using `pytest-cov`.
 
-### Mutation testing
+### Mutation Testing
 
-Mutation testing was performed with **mutmut** on `bm25.py`, `boolean_query.py` and `trie.py`.
+Mutation testing was performed using **mutmut** on:
 
-Recorded results:
+- `bm25.py`
+- `boolean_query.py`
+- `trie.py`
 
-| Outcome | Mutants |
+The recorded mutation run produced:
+
+| Mutation outcome | Count |
 |---|---:|
 | Killed | 202 |
 | Survived | 7 |
 | Timed out | 5 |
 | Total | 214 |
 
-Killed mutants indicate that tests detected the behavior changes introduced by those mutations. Surviving mutants require manual review because some may be behaviorally equivalent. Several timed-out mutations affected pointer progression and could prevent loops from terminating.
+A killed mutant indicates that the test suite detected a behavior change introduced by the mutation.
 
-### Run the tests locally
+Surviving mutants were retained for manual review because some may be behaviorally equivalent. The timed-out mutants included changes to pointer progression that could prevent loops from terminating.
+
+Mutation testing helped identify opportunities to strengthen assertions and regression tests beyond ordinary line coverage.
+
+---
+
+## 7. Defects Identified and Fixed
+
+Testing also exposed real implementation defects.
+
+### Trie Autocomplete Ranking
+
+The original completion traversal used an early cutoff before ranking candidates. This could exclude high-frequency suggestions from consideration.
+
+The implementation was changed to traverse the matching subtree and maintain the best K candidates using a bounded min-heap.
+
+### Empty-Corpus Index Construction
+
+Building an index from an empty corpus could cause division by zero while calculating average document length.
+
+The implementation now handles an empty corpus explicitly.
+
+### Empty-Corpus Ingestion
+
+An empty database corpus could return a NULL average token count, causing numeric formatting to fail.
+
+The ingestion logic now handles the missing average safely.
+
+### API Input Validation
+
+Search pagination and autocomplete limits now have explicit bounds. Missing document requests return HTTP 404.
+
+Regression tests verify these behaviors.
+
+---
+
+## 8. Performance Engineering and Benchmarking
+
+Two local benchmark programs are included.
+
+### 8.1 Posting-List Microbenchmarks
+
+File: `backend/benchmarks/benchmark_postings.py`
+
+Measures Boolean intersection and union over sorted posting lists of different sizes.
+
+The benchmark reports median, p95 and minimum execution times across repeated runs.
+
+Run it using:
+
+```powershell
+python -m benchmarks.benchmark_postings
+```
+
+### 8.2 API-Level Search Benchmark
+
+File: `backend/benchmarks/benchmark_search_api.py`
+
+Measures search latency through the FastAPI application using synthetic document corpora and an in-memory mocked database.
+
+Benchmark configuration:
+
+| Parameter | Value |
+|---|---|
+| Warm-up requests | 5 |
+| Measured requests | 101 |
+| Query | `"search engine"` |
+| Corpus sizes | 1,000 / 5,000 / 10,000 |
+
+Recorded local results:
+
+| Documents | Index Construction | Search Median | Search p95 |
+|---:|---:|---:|---:|
+| 1,000 | 93.99 ms | 7.081 ms | 10.811 ms |
+| 5,000 | 395.05 ms | 20.818 ms | 33.959 ms |
+| 10,000 | 921.92 ms | 36.260 ms | 60.817 ms |
+
+Environment: Windows 11, Python 3.13.2.
+
+**Benchmark limitations:** The API benchmark uses synthetic documents with repeated content and an in-memory mocked database. These measurements evaluate local application-level behavior. They do not represent real PostgreSQL query latency, network overhead or production performance on a representative corpus.
+
+### Original Reuters Corpus Measurements
+
+The original project measurements recorded:
+
+| Metric | Recorded value |
+|---|---:|
+| Reuters documents | 10,788 |
+| Vocabulary terms | 21,521 |
+| Serialized `index.pkl` size | Approximately 14.9 MB |
+| Previously measured query latency | 6–25 ms |
+
+The original latency figures were recorded across TestClient, live HTTP and browser testing. They are separate from the synthetic mocked-database benchmark above and depend on the exact corpus, index and testing environment.
+
+---
+
+## 9. Continuous Integration
+
+GitHub Actions is used to automatically run backend tests when code is pushed to the repository or a pull request is opened against `main`.
+
+Workflow file:
+
+```text
+.github/workflows/backend-tests.yml
+```
+
+The workflow performs the following steps:
+
+1. Checks out the repository.
+2. Sets up Python 3.13.
+3. Installs development dependencies.
+4. Downloads the required NLTK datasets (`stopwords` and `reuters`).
+5. Runs pytest with coverage reporting.
+
+A clean CI environment exposed a missing test-data dependency: the local environment had the Reuters corpus installed, but the GitHub runner did not.
+
+The workflow was updated to download the required corpus explicitly.
+
+The latest workflow run completed successfully.
+
+---
+
+## 10. Setup and Installation
+
+### Prerequisites
+
+- Python 3.11 or later.
+- Node.js and npm.
+- PostgreSQL.
+
+### Step 1: Clone the Repository
+
+```powershell
+git clone https://github.com/sakethram2569/Searchr.git
+cd Searchr
+```
+
+### Step 2: Create a Python Environment
+
+```powershell
+python -m venv venv
+venv\Scripts\activate
+
+cd backend
+
+pip install -r requirements.txt
+```
+
+### Step 3: Configure PostgreSQL
+
+Create a PostgreSQL database and configure the connection details in:
+
+```text
+backend/.env
+```
+
+Use the database environment-variable names expected by the backend configuration.
+
+### Step 4: Download Data and Build the Index
+
+Run these commands from the `backend` directory:
+
+```powershell
+python download_data.py
+python ingest.py
+python indexer.py
+```
+
+The process:
+
+1. Downloads the Reuters corpus and required NLTK resources.
+2. Loads the documents into PostgreSQL.
+3. Reads the documents back and constructs the inverted index.
+4. Serializes the index into `index.pkl`.
+
+### Step 5: Start the Backend
+
+```powershell
+uvicorn main:app --reload --port 8000
+```
+
+### Step 6: Start the Frontend
+
+Open another terminal:
+
+```powershell
+cd frontend
+
+npm install
+npm run dev
+```
+
+The frontend communicates with the backend at:
+
+```text
+http://127.0.0.1:8000
+```
+
+---
+
+## 11. Running the Tests
 
 From the repository root:
 
@@ -228,7 +596,7 @@ python -m nltk.downloader stopwords reuters
 python -m pytest -q
 ```
 
-To run tests with coverage:
+Run the suite with coverage:
 
 ```powershell
 python -m pytest -q `
@@ -246,171 +614,50 @@ python -m pytest -q `
   --cov-report=xml
 ```
 
-To run mutation testing:
+Run mutation testing:
 
 ```powershell
 mutmut run
 ```
 
-The mutation configuration limits the selected source files and test selection.
-
-## Performance benchmarks
-
-Two benchmark programs are provided.
-
-### 1. Posting-list microbenchmarks
-
-Run:
+Run the benchmarks:
 
 ```powershell
 python -m benchmarks.benchmark_postings
-```
 
-Measures Boolean intersection and union on sorted posting lists of different sizes, reporting median and p95 latency.
-
-### 2. API-level search benchmark
-
-Run:
-
-```powershell
 python -m benchmarks.benchmark_search_api
 ```
 
-The benchmark builds synthetic indexes and measures exact phrase search through the FastAPI application using an in-memory mocked database.
+---
 
-Configuration:
+## 12. Known Limitations and Future Improvements
 
-- Five warm-up requests per corpus size.
-- 101 measured requests per corpus size.
-- Exact phrase query: `"search engine"`.
-- Corpus sizes: 1,000, 5,000 and 10,000 documents.
+### Known Limitation
 
-Recorded local results:
+Phrase and adjacency positions currently refer to the stopword-filtered token stream rather than preserving original token-position gaps.
 
-| Documents | Index construction | Search median | Search p95 |
-|---:|---:|---:|---:|
-| 1,000 | 93.99 ms | 7.081 ms | 10.811 ms |
-| 5,000 | 395.05 ms | 20.818 ms | 33.959 ms |
-| 10,000 | 921.92 ms | 36.260 ms | 60.817 ms |
-
-Environment: Windows 11, Python 3.13.2.
-
-**Benchmark scope:** These measurements use synthetic documents with repeated content and a mocked in-memory database. They measure local application-level behavior, not real PostgreSQL latency, network overhead or production performance on a representative corpus.
-
-## Continuous integration
-
-GitHub Actions runs the backend test suite through:
-
-`.github/workflows/backend-tests.yml`
-
-The workflow:
-
-1. Checks out the repository.
-2. Sets up Python 3.13.
-3. Installs development dependencies.
-4. Downloads the NLTK `stopwords` and `reuters` datasets.
-5. Runs pytest with coverage reporting.
-
-The workflow runs on pushes to `main` and `testing-engineering`, and on pull requests targeting `main`.
-
-The successful CI run verifies that the test suite can execute in a clean Ubuntu environment, rather than depending only on locally installed packages or NLTK datasets.
-
-## Known limitation
-
-Phrase and adjacency positions currently refer to the stopword-filtered token stream rather than preserving original token-position gaps. Consequently, removing a stopword can make two words appear adjacent for phrase matching even when they were not adjacent in the original text.
+Consequently, removing a stopword can make two words appear adjacent for phrase matching even when they were not adjacent in the original text.
 
 This is a known limitation of the current positional representation.
 
-## Setup
+### Future Improvements
 
-### Prerequisites
+Potential areas of further work:
 
-- Python 3.11 or later.
-- Node.js and npm.
-- PostgreSQL running locally.
-
-### 1. Clone the repository
-
-```powershell
-git clone https://github.com/sakethram2569/Searchr.git
-cd Searchr
-```
-
-### 2. Set up the Python environment
-
-```powershell
-python -m venv venv
-venv\Scripts\activate
-
-cd backend
-
-pip install -r requirements.txt
-```
-
-### 3. Create the PostgreSQL database and user
-
-Run the following SQL in `psql` or your preferred PostgreSQL client:
-
-```sql
-CREATE DATABASE searchr;
-
-CREATE USER searchr_user WITH PASSWORD 'your_password_here';
-
-GRANT ALL PRIVILEGES ON DATABASE searchr TO searchr_user;
-```
-
-### 4. Configure environment variables
-
-Create `backend/.env`:
-
-```text
-DB_HOST=localhost
-DB_NAME=searchr
-DB_USER=searchr_user
-DB_PASSWORD=your_password_here
-```
-
-### 5. Download the corpus and build the index
-
-Run these commands from the `backend` directory, in order:
-
-```powershell
-python download_data.py
-python ingest.py
-python indexer.py
-```
-
-This downloads the Reuters corpus and required NLTK data, loads documents into PostgreSQL and creates the serialized `index.pkl` inverted index.
-
-### 6. Start the backend
-
-```powershell
-uvicorn main:app --reload --port 8000
-```
-
-### 7. Start the frontend
-
-Open a separate terminal:
-
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-
-The frontend expects the API at `http://127.0.0.1:8000`.
-
-## Future improvements
-
-Potential areas for further engineering work:
-
-- Benchmark against a real PostgreSQL database and representative corpus.
-- Add load and concurrency testing.
-- Expand coverage of currently uncovered branches.
+- Benchmark the search pipeline against a real PostgreSQL database.
+- Use a diverse corpus and representative query distributions for performance testing.
+- Introduce concurrent-load and stress testing.
+- Expand coverage of remaining uncovered statements where additional tests provide meaningful value.
 - Review surviving and timed-out mutation cases.
 - Improve positional handling of removed stopwords.
-- Track benchmark changes across releases.
+- Track performance regressions across future changes.
 
-## License
+---
 
-No license has been specified yet. Check the repository for licensing information before reusing or redistributing the code.
+## 13. License
+
+No license has been specified yet. Check the repository for licensing information before reusing or redistributing this project.
+
+---
+
+**Searchr — Understanding search engines by building one from the ground up.**
