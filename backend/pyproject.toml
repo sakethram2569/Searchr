@@ -1,0 +1,12 @@
+[tool.mutmut]
+source_paths = ["."]
+pytest_add_cli_args_test_selection = ["tests/"]
+
+only_mutate = [
+    "bm25.py",
+    "boolean_query.py",
+    "trie.py",
+]
+
+mutants_dir = "../.mutmut-cache"
+on_dependency_change = "rerun"

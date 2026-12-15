@@ -83,3 +83,33 @@ def test_completions_return_empty_for_negative_limit():
     ])
 
     assert trie.completions("se", limit=-1) == []
+
+def test_non_terminal_prefix_is_not_returned_as_completion():
+    trie = build_trie([
+        ("search", 10, "Search"),
+    ])
+
+    assert trie.completions("se", limit=5) == ["Search"]
+
+def test_completions_default_limit_is_ten():
+    trie = build_trie([
+        (f"pre{chr(97 + i)}", i + 1, f"Pre{chr(97 + i)}")
+        for i in range(12)
+    ])
+
+    result = trie.completions("pre")
+
+    assert len(result) == 10
+
+    assert result == [
+        "Prel",
+        "Prek",
+        "Prej",
+        "Prei",
+        "Preh",
+        "Preg",
+        "Pref",
+        "Pree",
+        "Pred",
+        "Prec",
+    ]

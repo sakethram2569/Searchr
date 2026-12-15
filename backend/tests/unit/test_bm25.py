@@ -76,3 +76,103 @@ def test_unknown_query_term_returns_zero():
     )
 
     assert score == 0.0
+
+def test_unknown_term_does_not_skip_later_valid_terms():
+    postings = {
+        "search": {
+            7: {"tf": 0.2}
+        }
+    }
+
+    score = score_document(
+        ["unknown", "search"],
+        7,
+        10,
+        10,
+        postings,
+        {"search": 1.0}
+    )
+
+    assert score == pytest.approx(10 / 7)
+
+def test_missing_posting_entry_for_known_term_returns_zero():
+    score = score_document(
+        ["search"],
+        7,
+        10,
+        10,
+        {},                 # Term has no posting-list entry
+        {"search": 1.0}     # But it has an IDF entry
+    )
+
+    assert score == 0.0
+
+def test_missing_posting_does_not_skip_later_valid_terms():
+    postings = {
+        "search": {
+            7: {"tf": 0.2}
+        }
+    }
+
+    idf = {
+        "missing": 1.0,
+        "search": 1.0
+    }
+
+    score_with_missing_term = score_document(
+        ["missing", "search"],
+        7,
+        10,
+        10,
+        postings,
+        idf
+    )
+
+    score_with_valid_term_only = score_document(
+        ["search"],
+        7,
+        10,
+        10,
+        postings,
+        idf
+    )
+
+    assert score_with_missing_term == pytest.approx(
+        score_with_valid_term_only
+    )
+
+    assert score_with_missing_term > 0
+
+def test_score_document_accumulates_contributions_from_all_terms():
+    postings = {
+        "search": {
+            7: {"tf": 0.2}
+        },
+        "engine": {
+            7: {"tf": 0.1}
+        }
+    }
+
+    idf = {
+        "search": 1.0,
+        "engine": 2.0
+    }
+
+    search_score = score_document(
+        ["search"], 7, 10, 10, postings, idf
+    )
+
+    engine_score = score_document(
+        ["engine"], 7, 10, 10, postings, idf
+    )
+
+    combined_score = score_document(
+        ["search", "engine"], 7, 10, 10, postings, idf
+    )
+
+    assert combined_score == pytest.approx(
+        search_score + engine_score
+    )
+
+    assert combined_score > search_score
+    assert combined_score > engine_score

@@ -142,3 +142,18 @@ def test_phrase_run_length_matches_reference_on_random_inputs():
                 f"Mismatch in randomized trial {trial}: "
                 f"query={query_terms}, document={token_stream}"
             )
+
+def test_phrase_run_length_handles_missing_term_from_postings_map():
+    postings_by_term = {
+        "search": {
+            1: {"positions": [0, 5]}
+        }
+    }
+
+    actual = phrase_run_length(
+        ["search", "engine"],
+        1,
+        postings_by_term
+    )
+
+    assert actual == 1

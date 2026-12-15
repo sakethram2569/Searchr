@@ -7,3 +7,8 @@ __pycache__/
 .coverage
 htmlcov/
 .hypothesis/
+
+.mutmut-cache/
+mutants/
+
+coverage.xml
