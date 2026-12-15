@@ -35,7 +35,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
 
       - name: Download NLTK data
-        run: python -m nltk.downloader stopwords
+        run: python -m nltk.downloader stopwords reuters
 
       - name: Run tests and measure coverage
         run: |
