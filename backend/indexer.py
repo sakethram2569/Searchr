@@ -59,7 +59,12 @@ def build_index():
             term_doc_freq[term] += 1
 
     total_docs = len(rows)
-    avg_dl = sum(doc_lengths.values()) / total_docs
+
+    avg_dl = (
+        sum(doc_lengths.values()) / total_docs
+        if total_docs > 0
+        else 0.0
+    )
 
     elapsed = time.time() - start
     print(f"Indexed {total_docs} docs in {elapsed:.1f}s")

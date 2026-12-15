@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 import psycopg2
 from psycopg2 import pool as pg_pool
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from tokenizer import tokenize
@@ -91,7 +91,11 @@ def resolve_query(tokens: list[str]) -> tuple[list[str], bool]:
 
 
 @app.get("/search")
-def search(q: str, page: int = 1, size: int = 10):
+def search(
+    q: str,
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=10, ge=1, le=100),
+):
     start_time = time.time()
     inverted_index = state["inverted_index"]
     doc_lengths = state["doc_lengths"]
@@ -214,7 +218,10 @@ def search(q: str, page: int = 1, size: int = 10):
 
 
 @app.get("/autocomplete")
-def autocomplete(prefix: str, limit: int = 8):
+def autocomplete(
+    prefix: str,
+    limit: int = Query(default=8, ge=1, le=50),
+):
     suggestions = state["trie"].completions(prefix.lower(), limit=limit)
     return {"suggestions": suggestions}
 
@@ -230,7 +237,10 @@ def get_document(doc_id: int, q: str = ""):
     finally:
         state["db_pool"].putconn(conn)
     if not row:
-        return {"error": "not found"}
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found"
+        )
 
     title, content = row
 

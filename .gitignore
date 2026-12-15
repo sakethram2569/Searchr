@@ -2,3 +2,13 @@ venv/
 __pycache__/
 .env
 *.pkl
+
+.pytest_cache/
+.coverage
+htmlcov/
+.hypothesis/
+
+.mutmut-cache/
+mutants/
+
+coverage.xml
