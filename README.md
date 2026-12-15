@@ -1,6 +1,6 @@
 # Searchr — A Full-Text Search Engine Built from Scratch
 
-![Searchr Backend CI](https://github.com/sakethram2569/Searchr/actions/workflows/backend-tests.yml/badge.svg?branch=testing-engineering)
+![Searchr Backend CI](https://github.com/sakethram2569/Searchr/actions/workflows/backend-tests.yml/badge.svg?branch=main)
 
 A full-text search engine built from scratch — no Elasticsearch, no Lucene, no Solr.
 
