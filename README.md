@@ -4,7 +4,7 @@
 
 A full-text search engine built from scratch — no Elasticsearch, no Lucene, no Solr.
 
-Searchr implements its own inverted index, BM25 ranking, Boolean query processing, positional phrase matching, Trie-based autocomplete and BFS-based spell correction.
+Searchr implements its own inverted index, BM25 ranking, Boolean query processing, positional phrase matching, Trie-based autocomplete and edit-distance spell correction.
 
 Built using **Python, FastAPI, PostgreSQL and React**, Searchr explores the fundamental algorithms and engineering decisions behind information retrieval systems.
 
@@ -29,7 +29,7 @@ The project also includes a dedicated software-testing and performance-engineeri
 
 - **Trie-Based Autocomplete:** Generates prefix completions ranked by document frequency.
 - **Surface-Form Suggestions:** Displays original word forms instead of internally stemmed terms.
-- **Spell Correction:** Uses breadth-first search over the Trie, supporting insertion, deletion and substitution operations within a bounded edit distance.
+- **Spell Correction:** Corrects the user's actual words before stemming, using breadth-first search over a Trie of every real word in the corpus (insertion, deletion and substitution, up to 2 edits). The closest word wins; document frequency only breaks ties. Words after `-` are never corrected, and the suggestion shows the user's own words, never internal stems.
 - **Highlighted Snippets:** Selects text windows that maximize query-term coverage.
 - **Document Highlighting:** Highlights matching terms in retrieved documents.
 
@@ -347,8 +347,8 @@ Latest verified local result:
 
 | Metric | Result |
 |---|---:|
-| Total tests passed | **97** |
-| Statements measured | 472 |
+| Total tests passed | **106** |
+| Statements measured | 513 |
 | Statements not covered | 8 |
 | Overall statement coverage | **98%** |
 
@@ -416,6 +416,16 @@ Search pagination and autocomplete limits now have explicit bounds. Missing docu
 
 Regression tests verify these behaviors.
 
+### Spell Correction Picked Common Words Over Close Words
+
+Correction chose the most frequent word within 2 edits, not the closest one, and it ran on stems after stemming. On the Reuters index, `oyl prise` became "one price", `cofee` became "corp", and the suggestion showed stems ("compani studi"). Misspelled excluded words were corrected too: `oil -cofee` silently removed 219 documents containing "corp".
+
+The indexer now saves every real word with its corpus count (`surface_vocab`), and the API corrects the typed word before stemming: fewest edits first, frequency only as a tie-breaker, words seen once (usually typos inside the corpus) excluded from suggestions. Results after the fix: "oil price", "coffee", "companies studies", and `oil -cofee` returns the same 1,077 results as `oil`. Regression tests cover each case.
+
+### One Database Query per Result
+
+`/search` ran a separate SQL query for every result on the page (10 round trips for a 10-result page) and sorted every matching document even when only one page was needed. It now fetches the whole page with a single `WHERE id = ANY(...)` query and keeps only the top `page × size` scores with a heap. A test asserts one database query per page, and another checks that ranked order survives the database returning rows in any order.
+
 ---
 
 ## 8. Performance Engineering and Benchmarking
@@ -471,10 +481,22 @@ The original project measurements recorded:
 |---|---:|
 | Reuters documents | 10,788 |
 | Vocabulary terms | 21,521 |
-| Serialized `index.pkl` size | Approximately 14.9 MB |
+| Serialized `index.pkl` size | Approximately 15.6 MB (including the word vocabulary used for spell correction) |
 | Previously measured query latency | 6–25 ms |
 
 The original latency figures were recorded across TestClient, live HTTP and browser testing. They are separate from the synthetic mocked-database benchmark above and depend on the exact corpus, index and testing environment.
+
+### Real PostgreSQL Measurements
+
+Full Reuters corpus in a local PostgreSQL 16 database, calling the search function directly (no HTTP), 60 runs per query, page size 10, on a Linux development machine:
+
+| Query | Before single-query page fetch (median / p95) | After (median / p95) |
+|---|---:|---:|
+| `trade deficit japan` | 3.5 / 4.5 ms | 2.4 / 3.1 ms |
+| `oil` | 2.3 / 2.6 ms | 1.4 / 1.7 ms |
+| `market` | 2.8 / 3.9 ms | 1.7 / 1.9 ms |
+
+The database ran on the same machine, so these numbers exclude network latency, which is where removing per-result round trips matters most.
 
 ---
 
@@ -640,11 +662,13 @@ Consequently, removing a stopword can make two words appear adjacent for phrase 
 
 This is a known limitation of the current positional representation.
 
+A typo that occurs repeatedly inside the corpus itself is treated as a real word. For example, "goverment" appears 8 times in the Reuters articles, so a search for it returns those articles instead of suggesting "government".
+
 ### Future Improvements
 
 Potential areas of further work:
 
-- Benchmark the search pipeline against a real PostgreSQL database.
+- Benchmark the search pipeline over HTTP against a remote PostgreSQL database.
 - Use a diverse corpus and representative query distributions for performance testing.
 - Introduce concurrent-load and stress testing.
 - Expand coverage of remaining uncovered statements where additional tests provide meaningful value.

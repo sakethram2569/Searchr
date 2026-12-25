@@ -6,10 +6,13 @@ from fastapi.testclient import TestClient
 
 import main as search_main
 from tokenizer import tokenize_with_surface
+from trie import Trie
 
 
 class FakeCursor:
     """Minimal database cursor implementing the queries used by main.py."""
+
+    executed = []  # every query run, so tests can count database round trips
 
     def __init__(self, documents):
         self.documents = documents
@@ -19,6 +22,19 @@ class FakeCursor:
     def execute(self, query, params=None):
         self.query = query
         self.params = params
+        FakeCursor.executed.append(query)
+
+    def fetchall(self):
+        # WHERE id = ANY(%s): return the requested rows. A real database does
+        # not promise any order, so return them reversed to make sure main.py
+        # puts results back in ranked order itself.
+        ids = self.params[0]
+        rows = [
+            (doc_id, self.documents[doc_id]["title"],
+             self.documents[doc_id]["content"], self.documents[doc_id]["url"])
+            for doc_id in ids if doc_id in self.documents
+        ]
+        return list(reversed(rows))
 
     def fetchone(self):
         doc_id = self.params[0]
@@ -434,3 +450,71 @@ def test_corrected_query_shows_words_not_stems(api_client):
     assert response.status_code == 200
     # the user's real word "engines" is kept, never the stem "engin"
     assert response.json()["corrected_query"] == "search engines"
+
+
+def test_search_fetches_a_page_with_one_database_query(api_client):
+    FakeCursor.executed.clear()
+
+    response = api_client.get("/search", params={"q": "search", "size": 10})
+
+    assert response.status_code == 200
+    assert len(response.json()["results"]) == 2
+    assert len(FakeCursor.executed) == 1
+
+
+def test_search_keeps_ranked_order_when_database_returns_rows_unordered(api_client):
+    payload = api_client.get("/search", params={"q": "search engine testing"}).json()
+    scores = [result["score"] for result in payload["results"]]
+
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_older_index_without_surface_vocab_still_corrects(tmp_path, monkeypatch):
+    # An index.pkl built before surface_vocab existed must keep working.
+    documents = {
+        1: {"title": "A", "content": "Search engines retrieve information.", "url": "u1"},
+        2: {"title": "B", "content": "Search engine testing.", "url": "u2"},
+    }
+    index_data = build_test_index(documents)
+    del index_data["surface_vocab"]
+    with (tmp_path / "index.pkl").open("wb") as file:
+        pickle.dump(index_data, file)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        search_main.pg_pool, "SimpleConnectionPool",
+        lambda *args, **kwargs: FakeConnectionPool(documents),
+    )
+
+    with TestClient(search_main.app) as client:
+        payload = client.get("/search", params={"q": "serch"}).json()
+
+    assert payload["corrected_query"] == "search"
+    assert payload["total"] == 2
+
+
+def _state_for_typo_that_has_a_real_stem(common_df):
+    # "goverment" stems to "gover", which exists in the index (rarely).
+    trie = Trie()
+    trie.insert("government", common_df, "government")
+    return {
+        "inverted_index": {"govern": [], "gover": []},
+        "word_to_stem": {"government": "govern"},
+        "term_doc_freq": {"govern": common_df, "gover": 1},
+        "word_trie": trie,
+    }
+
+
+def test_typo_with_rare_existing_stem_is_corrected_when_far_more_common(monkeypatch):
+    monkeypatch.setattr(search_main, "state", _state_for_typo_that_has_a_real_stem(100))
+
+    stems, shown, changed = search_main.resolve_words("goverment")
+
+    assert (stems, shown, changed) == (["govern"], ["government"], True)
+
+
+def test_typo_with_existing_stem_is_kept_when_not_much_more_common(monkeypatch):
+    monkeypatch.setattr(search_main, "state", _state_for_typo_that_has_a_real_stem(5))
+
+    stems, shown, changed = search_main.resolve_words("goverment")
+
+    assert (stems, shown, changed) == (["gover"], ["goverment"], False)

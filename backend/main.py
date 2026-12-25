@@ -227,18 +227,31 @@ def search(
         phrase_matched_ids = filter_by_exact_phrases(candidate_ids, phrase_term_lists, postings_by_term)
         scores = {doc_id: scores[doc_id] for doc_id in phrase_matched_ids}
 
-    ranked = heapq.nlargest(len(scores), scores.items(), key=lambda x: x[1])
-    total = len(ranked)
+    # Only the documents up to the end of the requested page are needed,
+    # so keep just the top (page * size) instead of sorting every match.
+    total = len(scores)
     start_idx = (page - 1) * size
-    page_slice = ranked[start_idx:start_idx + size]
+    top = heapq.nlargest(start_idx + size, scores.items(), key=lambda x: x[1])
+    page_slice = top[start_idx:start_idx + size]
 
     conn = state["db_pool"].getconn()
     try:
         cur = conn.cursor()
+        # One query for the whole page instead of one query per result.
+        # The database may return rows in any order, so put them in a dict
+        # and then walk page_slice, which is already in ranked order.
+        page_ids = [doc_id for doc_id, _ in page_slice]
+        rows = {}
+        if page_ids:
+            cur.execute(
+                "SELECT id, title, content, url FROM documents WHERE id = ANY(%s)",
+                (page_ids,),
+            )
+            rows = {row[0]: row[1:] for row in cur.fetchall()}
+
         results = []
         for doc_id, score in page_slice:
-            cur.execute("SELECT title, content, url FROM documents WHERE id = %s", (doc_id,))
-            title, content, url = cur.fetchone()
+            title, content, url = rows[doc_id]
             term_positions = {
                 t: postings_by_term[t][doc_id]["positions"]
                 for t in query_terms if doc_id in postings_by_term[t]
