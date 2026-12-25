@@ -4,6 +4,7 @@ Loads the pickled index once at startup, keeps it (and a small Postgres
 connection pool) in memory, and serves /search, /autocomplete, /document.
 """
 import heapq
+import re
 import os
 import pickle
 import time
@@ -19,7 +20,7 @@ from tokenizer import tokenize
 from bm25 import precompute_idf, score_document
 from boolean_query import union, multi_and, phrase_run_length, subtract, filter_by_exact_phrases
 from trie import Trie
-from spellcheck import spellcheck
+from spellcheck import spellcheck_with_distance
 from snippet import generate_snippet, highlight_full_content
 from query_parser import parse_query
 
@@ -52,6 +53,24 @@ async def lifespan(app: FastAPI):
         trie.insert(term, df, term_display_form.get(term, term))
     state["trie"] = trie
 
+    # A second trie over real words ("companies", "coffee") instead of stems,
+    # so typos are corrected BEFORE stemming. Words seen only once in the
+    # corpus are left out: those are usually typos in the articles themselves
+    # ("goverment"), and we must not suggest a typo as a correction.
+    if "surface_vocab" in data:
+        vocab = data["surface_vocab"]                  # word -> (stem, count)
+    else:                                              # older index.pkl
+        vocab = {w.lower(): (t, data["term_doc_freq"][t]) for t, w in term_display_form.items()}
+    word_trie = Trie()
+    word_to_stem = {}
+    for word, (stem, count) in vocab.items():
+        if count >= 2:
+            word_to_stem[word] = stem
+            word_trie.insert(word, count, word)
+    state["word_trie"] = word_trie
+    state["word_to_stem"] = word_to_stem
+    state["term_doc_freq"] = data["term_doc_freq"]
+
     state["db_pool"] = pg_pool.SimpleConnectionPool(1, 5, **DB)
 
     print(f"Loaded index: {data['total_docs']} docs, {len(data['inverted_index'])} vocab terms")
@@ -66,28 +85,54 @@ app.add_middleware(
 )
 
 
-def resolve_query(tokens: list[str]) -> tuple[list[str], bool]:
+def resolve_words(text: str) -> tuple[list[str], list[str], bool]:
     """
-    Only spell-correct a term if it doesn't already exist in the vocabulary.
-    (Running spellcheck unconditionally, even on correctly-typed common
-    words, would risk "correcting" a valid rare word into a more common
-    but different one -- bad behavior. Only fix terms genuinely absent
-    from the vocabulary.)
+    Spell-correct the user's raw words (before stemming).
+    Returns (stems for searching, words to show the user, changed?).
+
+    - A word that appears at least twice in the corpus is trusted as-is.
+    - An unknown word whose stem is NOT in the index gets the closest real
+      word within 2 edits ("cofee" -> "coffee").
+    - An unknown word whose stem IS in the index ("goverment" stems to
+      "gover", which exists) is corrected only if a word 1 edit away is at
+      least 10x more common. This stops valid rare words being "corrected".
     """
     inverted_index = state["inverted_index"]
-    trie = state["trie"]
-    corrected, changed = [], False
-    for t in tokens:
-        if t in inverted_index:
-            corrected.append(t)
+    word_to_stem = state["word_to_stem"]
+    df = state["term_doc_freq"]
+    stems, shown, changed = [], [], False
+
+    for word in re.findall(r"[a-z]+", text.lower()):
+        tokens = tokenize(word)
+        if not tokens:              # stopword like "the"
+            continue
+        stem = tokens[0]
+
+        if word in word_to_stem:    # a real word from the corpus
+            stems.append(stem)
+            shown.append(word)
+            continue
+
+        hit = spellcheck_with_distance(word, state["word_trie"], max_edits=2)
+        fix_word = hit[0] if hit else None
+        fix_stem = word_to_stem[fix_word] if hit else None
+
+        use_fix = False
+        if fix_stem is not None and fix_stem != stem:
+            if stem not in inverted_index:
+                use_fix = True
+            elif hit[1] == 1 and df[fix_stem] >= 10 * df.get(stem, 0):
+                use_fix = True
+
+        if use_fix:
+            stems.append(fix_stem)
+            shown.append(fix_word)
+            changed = True
         else:
-            fix = spellcheck(t, trie, max_edits=2)
-            if fix:
-                corrected.append(fix)
-                changed = True
-            else:
-                corrected.append(t)
-    return corrected, changed
+            stems.append(stem)
+            shown.append(word)
+
+    return stems, shown, changed
 
 
 @app.get("/search")
@@ -104,22 +149,23 @@ def search(
 
     parsed = parse_query(q)
 
-    free_terms, free_corrected = resolve_query(tokenize(parsed["free_text"]))
+    free_terms, free_shown, free_corrected = resolve_words(parsed["free_text"])
 
     phrase_term_lists = []
+    phrase_shown = []
     phrase_corrected = False
     for phrase in parsed["phrases"]:
-        terms, changed = resolve_query(tokenize(phrase))
+        terms, shown, changed = resolve_words(phrase)
+        phrase_shown.extend(shown)
         if terms:  # a phrase that tokenizes to nothing (e.g. all stopwords) contributes nothing
             phrase_term_lists.append(terms)
         phrase_corrected = phrase_corrected or changed
 
+    # Excluded words are NOT spell-corrected: "-cofee" must not silently
+    # turn into "-corp" and remove hundreds of unrelated documents.
     excluded_terms = []
-    excluded_corrected = False
     for word in parsed["excluded"]:
-        terms, changed = resolve_query(tokenize(word))
-        excluded_terms.extend(terms)
-        excluded_corrected = excluded_corrected or changed
+        excluded_terms.extend(tokenize(word))
 
     # Every word from every phrase counts as a required word too --
     # a doc can't satisfy an exact phrase without containing each word
@@ -131,7 +177,7 @@ def search(
             seen.add(term)
             query_terms.append(term)
 
-    corrected = free_corrected or phrase_corrected or excluded_corrected
+    corrected = free_corrected or phrase_corrected
 
     postings_lists = [inverted_index[t] for t in query_terms if t in inverted_index]
 
@@ -213,7 +259,9 @@ def search(
         "page": page,
         "size": size,
         "time_ms": round(elapsed_ms, 2),
-        "corrected_query": " ".join(query_terms) if corrected else None,
+        # Show the user's own words with only the typos replaced
+        # ("companies study"), never internal stems ("compani studi")
+        "corrected_query": " ".join(phrase_shown + free_shown) if corrected else None,
     }
 
 
@@ -252,7 +300,7 @@ def get_document(doc_id: int, q: str = ""):
         inverted_index = state["inverted_index"]
         parsed = parse_query(q)
         raw_words = " ".join([parsed["free_text"]] + parsed["phrases"])
-        query_terms, _ = resolve_query(tokenize(raw_words))
+        query_terms, _, _ = resolve_words(raw_words)
 
         term_positions = {}
         for t in set(query_terms):

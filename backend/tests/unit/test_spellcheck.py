@@ -1,5 +1,5 @@
 from trie import Trie
-from spellcheck import spellcheck
+from spellcheck import spellcheck, spellcheck_with_distance
 
 
 def build_trie(entries):
@@ -52,3 +52,18 @@ def test_spellcheck_returns_none_without_valid_candidate():
     ])
 
     assert spellcheck("xyz", trie) is None
+
+def test_spellcheck_prefers_closer_word_over_more_common_word():
+    trie = Trie()
+    trie.insert("cat", 1)      # 1 edit from "cot"
+    trie.insert("cats", 100)   # 2 edits from "cot", but far more common
+
+    assert spellcheck("cot", trie) == "cat"
+
+
+def test_spellcheck_with_distance_reports_edit_count():
+    trie = Trie()
+    trie.insert("coffee", 5)
+
+    assert spellcheck_with_distance("cofee", trie) == ("coffee", 1)
+    assert spellcheck_with_distance("xyz", trie) is None

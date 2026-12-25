@@ -75,6 +75,15 @@ def build_index():
         term: counts.most_common(1)[0][0] for term, counts in term_surface_counts.items()
     }
 
+    # Every real word seen in the corpus -> (its stem, how often it appears).
+    # The API uses this to spell-correct the user's actual words before
+    # stemming ("companies" is a real word even though its stem "compani" isn't).
+    surface_vocab = {
+        raw: (term, count)
+        for term, counts in term_surface_counts.items()
+        for raw, count in counts.items()
+    }
+
     data = {
         "inverted_index": dict(inverted_index),
         "doc_lengths": doc_lengths,
@@ -82,6 +91,7 @@ def build_index():
         "total_docs": total_docs,
         "avg_dl": avg_dl,
         "term_display_form": term_display_form,          # <-- CHANGED: new key
+        "surface_vocab": surface_vocab,
     }
     with open("index.pkl", "wb") as f:
         pickle.dump(data, f)

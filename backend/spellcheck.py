@@ -1,7 +1,7 @@
 from collections import deque
 
 
-def spellcheck(query_term: str, trie, max_edits: int = 2) -> str | None:
+def spellcheck_with_distance(query_term: str, trie, max_edits: int = 2) -> tuple[str, int] | None:
     """
     BFS over states (trie_node, remaining_query_suffix, path_so_far, edits_used).
     At each step, try:
@@ -9,13 +9,14 @@ def spellcheck(query_term: str, trie, max_edits: int = 2) -> str | None:
       - delete a query char (1 edit, advance query only, trie stays)
       - insert a trie char (1 edit, advance trie only, query stays)
       - substitute (1 edit, advance both, trie char != query char)
-    Among all trie words reached within max_edits, return the one
-    with the highest doc_freq (most common word wins ties/ambiguity).
+    Among all trie words reached within max_edits, return the CLOSEST one
+    (fewest edits); only among equally close words does the most common
+    one (highest doc_freq) win.
     """
     start = (trie.root, query_term, "", 0)
     visited = set()
     queue = deque([start])
-    best = None  # (doc_freq, word)
+    best = None  # (edits, -doc_freq, word): smaller is better
 
     while queue:
         node, remaining, path, edits = queue.popleft()
@@ -29,8 +30,9 @@ def spellcheck(query_term: str, trie, max_edits: int = 2) -> str | None:
             continue
 
         if node.is_end and remaining == "":
-            if best is None or node.doc_freq > best[0]:
-                best = (node.doc_freq, path)
+            candidate = (edits, -node.doc_freq, path)
+            if best is None or candidate < best:
+                best = candidate
 
         if edits == max_edits and remaining == "":
             continue
@@ -50,4 +52,13 @@ def spellcheck(query_term: str, trie, max_edits: int = 2) -> str | None:
                     if ch != remaining[0]:
                         queue.append((child, remaining[1:], path + ch, edits + 1))
 
-    return best[1] if best else None
+    if best is None:
+        return None
+    edits, _, word = best
+    return word, edits
+
+
+def spellcheck(query_term: str, trie, max_edits: int = 2) -> str | None:
+    """Same search, but returns only the corrected word (or None)."""
+    hit = spellcheck_with_distance(query_term, trie, max_edits)
+    return hit[0] if hit else None

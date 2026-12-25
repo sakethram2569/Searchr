@@ -112,6 +112,11 @@ def build_test_index(documents):
             term: counts.most_common(1)[0][0]
             for term, counts in surface_counts.items()
         },
+        "surface_vocab": {
+            raw: (term, count)
+            for term, counts in surface_counts.items()
+            for raw, count in counts.items()
+        },
     }
 
 
@@ -411,3 +416,21 @@ def test_search_handles_uncorrectable_terms(api_client):
     assert payload["results"] == []
     assert payload["total"] == 0
     assert payload["corrected_query"] is None
+
+def test_search_does_not_spell_correct_excluded_words(api_client):
+    # "-tseting" is a typo; it must not be "corrected" into an exclusion
+    # of some real word, which would silently remove documents.
+    response = api_client.get("/search", params={"q": "search -tetsing"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == 2
+    assert payload["corrected_query"] is None
+
+
+def test_corrected_query_shows_words_not_stems(api_client):
+    response = api_client.get("/search", params={"q": "serch engines"})
+
+    assert response.status_code == 200
+    # the user's real word "engines" is kept, never the stem "engin"
+    assert response.json()["corrected_query"] == "search engines"
