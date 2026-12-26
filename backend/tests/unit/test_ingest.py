@@ -22,6 +22,22 @@ def test_extract_title_and_content_strips_outer_whitespace():
     assert content == "SEARCH ENGINE TESTING  \n  Reliable results matter."
 
 
+def test_title_decodes_html_entities_and_keeps_tickers_uppercase():
+    raw = "EXXON &lt;XON> CUTS HEATING OIL BARGE PRICE\nOil traders said..."
+
+    title, _ = ingest.extract_title_and_content(raw)
+
+    assert title == "Exxon <XON> Cuts Heating Oil Barge Price"
+
+
+def test_title_handles_apostrophes_abbreviations_and_hyphens():
+    raw = "FED'S SEGER SAYS U.S. RATES STABLE -MINISTER\nBody text."
+
+    title, _ = ingest.extract_title_and_content(raw)
+
+    assert title == "Fed's Seger Says U.S. Rates Stable -Minister"
+
+
 class FakeCursor:
     def __init__(self, summary):
         self.summary = summary

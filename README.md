@@ -10,6 +10,18 @@ Built using **Python, FastAPI, PostgreSQL and React**, Searchr explores the fund
 
 The project also includes a dedicated software-testing and performance-engineering layer with automated unit tests, API integration tests, randomized reference testing, mutation testing, performance benchmarks and continuous integration.
 
+![Searchr demo: autocomplete, spell correction, exact phrase with exclusion, document viewer and pagination](docs/demo.gif)
+
+**Design report:** [docs/Searchr_Design_Report.pdf](docs/Searchr_Design_Report.pdf) covers the architecture, indexing pipeline, query processing, BM25 ranking, data design, API, testing and performance in detail. The demo is also available as [docs/demo.mp4](docs/demo.mp4).
+
+### Screenshots
+
+| Autocomplete | Spell correction |
+|---|---|
+| ![Autocomplete suggestions for "petro"](docs/screenshots/02-autocomplete.png) | ![Query "oyl prise" corrected to "oil price"](docs/screenshots/04-spell-correction.png) |
+| **Exact phrase with exclusion** | **Document viewer** |
+| ![Results for "interest rates" -japan](docs/screenshots/05-phrase-exclusion.png) | ![Full document with highlighted terms](docs/screenshots/07-document.png) |
+
 ---
 
 ## 1. Features
@@ -266,6 +278,13 @@ Searchr/
 │   └── TESTING.md                  # Detailed testing methodology and results
 │                                   # (include if this file is present)
 │
+├── docs/
+│   ├── Searchr_Design_Report.pdf   # Design, architecture and evaluation report
+│   ├── report/searchr_report.tex   # LaTeX source of the report
+│   ├── screenshots/                # UI screenshots on the full Reuters corpus
+│   ├── demo.gif                    # Short UI walkthrough (shown at the top of this README)
+│   └── demo.mp4                    # Same walkthrough as video
+│
 ├── frontend/
 │   └── src/
 │       ├── App.jsx                 # Main React application: search interface,
@@ -347,8 +366,8 @@ Latest verified local result:
 
 | Metric | Result |
 |---|---:|
-| Total tests passed | **106** |
-| Statements measured | 513 |
+| Total tests passed | **108** |
+| Statements measured | 520 |
 | Statements not covered | 8 |
 | Overall statement coverage | **98%** |
 
@@ -421,6 +440,10 @@ Regression tests verify these behaviors.
 Correction chose the most frequent word within 2 edits, not the closest one, and it ran on stems after stemming. On the Reuters index, `oyl prise` became "one price", `cofee` became "corp", and the suggestion showed stems ("compani studi"). Misspelled excluded words were corrected too: `oil -cofee` silently removed 219 documents containing "corp".
 
 The indexer now saves every real word with its corpus count (`surface_vocab`), and the API corrects the typed word before stemming: fewest edits first, frequency only as a tie-breaker, words seen once (usually typos inside the corpus) excluded from suggestions. Results after the fix: "oil price", "coffee", "companies studies", and `oil -cofee` returns the same 1,077 results as `oil`. Regression tests cover each case.
+
+### Titles Displayed with Broken Entities
+
+Reuters headlines contain HTML entities for ticker symbols (`&lt;XON>`), and `str.title()` was applied to the raw text, so titles appeared as "Exxon &Lt;Xon> Cuts Heating Oil Barge Price" and "Fed'S Seger Says...". Ingestion now decodes entities before title-casing and title-cases word by word: tickers and abbreviations stay uppercase ("Exxon <XON>", "U.S.") and apostrophes are handled ("Fed's"). Two regression tests cover these cases. Re-run `python ingest.py` and `python indexer.py` after updating.
 
 ### One Database Query per Result
 

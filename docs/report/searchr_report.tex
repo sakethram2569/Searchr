@@ -1,0 +1,454 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,backgrounds}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{codebg}{RGB}{246,247,249}
+\definecolor{accent}{RGB}{52,92,200}
+\lstset{
+  basicstyle=\ttfamily\small, backgroundcolor=\color{codebg}, frame=single,
+  rulecolor=\color{black!15}, breaklines=true, columns=fullflexible,
+  keywordstyle=\color{accent}\bfseries, commentstyle=\color{black!55}\itshape,
+  showstringspaces=false, numbers=left, numberstyle=\tiny\color{black!45}
+}
+\tikzset{
+  box/.style={draw=black!60, rounded corners=3pt, fill=white, align=center, font=\small, minimum height=1.0cm, text width=3.4cm},
+  store/.style={draw=black!60, cylinder, shape border rotate=90, aspect=0.18, fill=white, align=center, font=\small, minimum height=1.2cm, text width=2.8cm},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, black!70},
+  lbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt}
+}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{3cm}
+{\Huge\bfseries Searchr\par}
+\vspace{0.4cm}
+{\Large A Full-Text Search Engine over the Reuters Corpus\par}
+\vspace{0.8cm}
+{\large System Design, Architecture and Evaluation Report\par}
+\vspace{2.5cm}
+{\large Devanaboyina Saketh Ram\par}
+\vspace{0.2cm}
+Dual Degree (B.Tech + M.Tech), Electrical Engineering\\
+Indian Institute of Technology Kharagpur\par
+\vspace{1.5cm}
+\url{https://github.com/sakethram2569/Searchr}\par
+\vfill
+{\large December 2026\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Introduction}
+
+\subsection{Overview}
+Searchr is a full-text search engine built from first principles: it does not use a search library
+such as Lucene or Elasticsearch. It indexes the 10,788 news articles of the Reuters-21578 corpus
+(as distributed with NLTK) and answers ranked keyword queries through a FastAPI backend and a React
+web interface. Every core structure (the positional inverted index, posting-list intersection, BM25
+ranking, the autocomplete Trie and the spell corrector) is implemented directly in Python.
+
+\subsection{Problem Statement}
+Finding relevant documents in a large text collection requires more than substring matching:
+\begin{enumerate}
+  \item \textbf{Scale:} scanning every document for every query does not scale; lookups must be
+        proportional to the documents that contain the query terms, not the whole corpus.
+  \item \textbf{Relevance:} documents that merely contain a word are not equally useful; results
+        must be ranked by how strongly they match.
+  \item \textbf{Query expressiveness:} users need exact phrases (``interest rates'') and exclusions
+        (\texttt{-japan}), not only bags of words.
+  \item \textbf{Imperfect input:} users mistype; a search box should recover from typos and help
+        with completions instead of returning nothing.
+\end{enumerate}
+
+\subsection{Solution Summary}
+\begin{itemize}
+  \item A \textbf{positional inverted index} built once offline and loaded into memory at startup.
+  \item \textbf{Boolean retrieval} with two-pointer merging of sorted posting lists, AND-first with an
+        OR fallback, plus exact-phrase and exclusion operators.
+  \item \textbf{BM25 ranking} with a phrase-adjacency bonus.
+  \item \textbf{Edit-distance spell correction} and \textbf{prefix autocomplete}, both over Tries.
+  \item \textbf{Highlighted snippets}, pagination, and a document viewer in a React interface.
+  \item A test suite of \textbf{108 tests} (98\% statement coverage) with continuous integration and
+        mutation testing.
+\end{itemize}
+
+\section{System Architecture}
+
+\subsection{Components}
+The system has an offline indexing path and an online query path (Figure~\ref{fig:arch}).
+PostgreSQL stores the documents themselves; the inverted index lives in memory, so query
+processing never touches the database until the final page of results is fetched.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.9cm and 1.1cm]
+  % offline path
+  \node[box] (nltk) {NLTK Reuters corpus\\(10,788 articles)};
+  \node[box, right=of nltk] (ingest) {\texttt{ingest.py}\\clean titles, load};
+  \node[store, right=of ingest] (pg) {PostgreSQL\\\texttt{documents}};
+  \node[box, below=1.0cm of pg] (indexer) {\texttt{indexer.py}\\tokenize + index};
+  \node[store, below=1.0cm of ingest] (pkl) {\texttt{index.pkl}\\(15.6 MB)};
+  \draw[arr] (nltk) -- (ingest);
+  \draw[arr] (ingest) -- (pg);
+  \draw[arr] (pg) -- (indexer);
+  \draw[arr] (indexer) -- (pkl);
+  % online path
+  \node[box, below=1.4cm of pkl] (api) {FastAPI backend\\\texttt{main.py}};
+  \node[box, left=of api] (ui) {React UI\\(Vite, Axios)};
+  \node[box, below=0.8cm of api] (mem) {In-memory index,\\Tries, IDF table};
+  \draw[arr] (ui) -- node[lbl, above]{HTTP/JSON} (api);
+  \draw[arr] (pkl) -- node[lbl, right]{loaded at startup} (api);
+  \draw[arr, <->] (api) -- (mem);
+  \draw[arr] (api.east) -- ++(4.6cm,0) coordinate (c) |- node[lbl, pos=0.25, right]{one SQL query per page} (pg.east);
+  \begin{scope}[on background layer]
+    \node[draw=black!25, dashed, rounded corners, fit=(nltk)(ingest)(pg)(indexer)(pkl), inner sep=8pt, label={[font=\scriptsize\itshape]above:offline indexing (run once)}] {};
+    \node[draw=black!25, dashed, rounded corners, fit=(ui)(api)(mem), inner sep=8pt, label={[font=\scriptsize\itshape]below:online query serving}] {};
+  \end{scope}
+\end{tikzpicture}
+\caption{System architecture: offline indexing (top) and online query serving (bottom).}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Request Lifecycle}
+A \texttt{GET /search} request passes through the following stages:
+\begin{enumerate}
+  \item \textbf{Parse:} split the raw query into quoted phrases, \texttt{-}excluded words and free text.
+  \item \textbf{Correct and stem:} spell-correct each typed word, then stem it to an index term.
+  \item \textbf{Retrieve:} intersect the posting lists of all terms (AND); if empty, fall back to their union (OR).
+  \item \textbf{Filter:} subtract documents containing excluded terms; keep only documents containing each quoted phrase in order.
+  \item \textbf{Score:} BM25 for every candidate, plus a phrase-adjacency bonus for multi-term queries.
+  \item \textbf{Select:} keep only the top \texttt{page}$\times$\texttt{size} scores with a heap.
+  \item \textbf{Fetch:} load titles and text for the page with a single SQL query.
+  \item \textbf{Render:} build highlighted snippets and return JSON with timing and any correction.
+\end{enumerate}
+
+\section{Indexing Pipeline}
+
+\subsection{Ingestion}
+\texttt{ingest.py} loads every Reuters article into a PostgreSQL table. Each article begins with an
+all-caps headline, which becomes the title. Reuters text contains HTML entities (for example
+\texttt{\&lt;XON>} for a ticker symbol), so the headline is decoded before title-casing; tickers and
+abbreviations such as \texttt{U.S.} stay uppercase, and apostrophes are handled correctly
+(``Fed's'', not ``Fed'S'').
+
+\subsection{Tokenization}
+Text is lower-cased, split into alphabetic words (\verb|\b[a-z]+\b|), stripped of English stopwords
+(NLTK list) and reduced with the Porter stemmer, so ``prices'', ``priced'' and ``price'' all map to
+the index term \texttt{price}. The position of each kept token is recorded, which is what makes
+phrase queries and snippet highlighting possible.
+
+\subsection{Positional Inverted Index}
+For every term, the index stores a posting list sorted by document id. Each posting records the
+term's positions in that document and its term frequency normalised by document length:
+\begin{lstlisting}[language=Python, numbers=none]
+inverted_index["trade"] = [            # 1,518 postings
+  {"doc_id": 1, "positions": [8, 161, 166, 167, 192, ...], "tf": 0.0349},
+  ...
+]
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{Contents of the serialized index (\texttt{index.pkl})}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Key & Purpose \\
+\midrule
+\texttt{inverted\_index} & term $\rightarrow$ posting list sorted by \texttt{doc\_id} (positions, normalised tf) \\
+\texttt{doc\_lengths}, \texttt{avg\_doc\_length} & token counts used by BM25 length normalisation \\
+\texttt{term\_doc\_freq}, \texttt{total\_docs} & document frequencies for IDF \\
+\texttt{term\_display\_form} & stem $\rightarrow$ most common surface word (for autocomplete) \\
+\texttt{surface\_vocab} & every real word $\rightarrow$ (stem, corpus count) (for spell correction) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Query Processing}
+
+\subsection{Query Syntax}
+\texttt{query\_parser.py} extracts \verb|"quoted phrases"| and \texttt{-excluded} words with a regular
+expression and treats the rest as free text. Parsing is lenient: an unmatched quote is treated as
+ordinary text rather than an error. Example: \verb|"interest rate" -japan hike| requires the exact
+phrase, removes documents mentioning Japan, and adds \texttt{hike} as a search term.
+
+\subsection{Spell Correction}
+Correction runs on the user's actual words, \emph{before} stemming, against a Trie of every word
+that appears at least twice in the corpus (words seen once are usually typos inside the articles
+themselves). A breadth-first search over the Trie explores insertions, deletions and substitutions
+up to two edits. Candidates are compared by the pair (edits, $-$frequency): the closest word always
+wins, and frequency only breaks ties between equally close words.
+
+\begin{table}[H]
+\centering
+\caption{Correction rules}
+\begin{tabularx}{\textwidth}{@{}XX@{}}
+\toprule
+Situation & Behaviour \\
+\midrule
+Word appears $\geq 2$ times in corpus & trusted as typed \\
+Unknown word, stem not in index & replaced by the closest real word within 2 edits \\
+Unknown word whose stem exists (e.g.\ ``goverment'' $\rightarrow$ \texttt{gover}) & corrected only if a word 1 edit away is $\geq 10\times$ more common \\
+Word after \texttt{-} & never corrected (a typo must not exclude an unrelated word) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Measured corrections on the full Reuters index}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Query & Corrected to & Results \\
+\midrule
+\texttt{oyl prise} & oil price & 484 \\
+\texttt{cofee} & coffee & -- \\
+\texttt{compnies studies} & companies studies & -- \\
+\texttt{petrolium exports} & petroleum exports & -- \\
+\texttt{oil -cofee} & (exclusion left as typed) & 1,077, same as \texttt{oil} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Boolean Retrieval}
+Posting lists are sorted by document id, so AND and OR are linear-time merges. Multi-term AND
+intersects the shortest lists first, which keeps intermediate results small.
+\begin{lstlisting}[language=Python]
+def intersect(a, b):
+    """AND: two-pointer intersection of postings sorted by doc_id."""
+    i = j = 0
+    result = []
+    while i < len(a) and j < len(b):
+        if a[i]["doc_id"] == b[j]["doc_id"]:
+            result.append(a[i]); i += 1; j += 1
+        elif a[i]["doc_id"] < b[j]["doc_id"]:
+            i += 1
+        else:
+            j += 1
+    return result
+\end{lstlisting}
+If the AND of all terms is empty, the engine falls back to OR rather than showing zero results.
+Exclusion is a hard filter applied afterwards, and each quoted phrase is verified position by
+position: the phrase's terms must occur at consecutive positions in the document.
+
+\subsection{Ranking: BM25}
+Each candidate document $D$ is scored against query terms $q_1,\dots,q_n$ with Okapi BM25:
+\[
+\text{score}(D) = \sum_{i=1}^{n} \text{IDF}(q_i)\cdot
+\frac{f(q_i,D)\,(k_1+1)}{f(q_i,D) + k_1\left(1-b+b\,\frac{|D|}{\text{avgdl}}\right)},
+\qquad
+\text{IDF}(q) = \ln\!\left(\frac{N - n(q) + 0.5}{n(q)+0.5} + 1\right)
+\]
+with $k_1 = 1.5$ and $b = 0.75$, where $f(q,D)$ is the term's count in $D$, $|D|$ the document
+length, $N = 10{,}788$ and $n(q)$ the number of documents containing $q$. The $k_1$ term saturates
+repeated occurrences, and $b$ normalises for document length. For multi-term queries, a
+phrase-adjacency bonus equal to the square of the longest run of query terms appearing
+consecutively is added, so documents containing the words together outrank documents containing
+them far apart. IDF values are precomputed at startup.
+
+\subsection{Top-K Selection and Pagination}
+Only the documents up to the end of the requested page are needed, so the engine keeps the top
+$\texttt{page}\times\texttt{size}$ scores with \texttt{heapq.nlargest} instead of sorting every match
+(``oil'' matches over a thousand documents but a page shows ten). The page's documents are then
+fetched from PostgreSQL in a single \texttt{WHERE id = ANY(...)} query and re-ordered by rank, since a
+database does not guarantee row order.
+
+\subsection{Snippets and Highlighting}
+Because token positions are stored, the snippet generator maps each matched position back to a
+character offset (re-walking the text with the same tokenization rules), chooses a window of about
+150 characters around the matches, and wraps them in \texttt{<mark>} tags. The document viewer
+highlights every occurrence in the full text; excluded words are deliberately not highlighted.
+
+\subsection{Autocomplete}
+A second Trie stores every index term with its document frequency and readable display form.
+For a prefix, a depth-first walk collects completions while a bounded min-heap keeps only the
+\texttt{limit} most frequent, so the result is the top-$k$ without sorting all completions.
+The interface debounces keystrokes by 300 ms before calling the endpoint.
+
+\section{Data Design}
+
+\begin{table}[H]
+\centering
+\caption{PostgreSQL schema: \texttt{documents}}
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+Field & Type & Description \\
+\midrule
+\texttt{id} & SERIAL, PK & document id, also the \texttt{doc\_id} used in postings \\
+\texttt{title} & TEXT & cleaned headline (decoded entities, title case) \\
+\texttt{content} & TEXT & full article text \\
+\texttt{url} & TEXT & source reference, e.g.\ \texttt{reuters://training/10640} \\
+\texttt{token\_count} & INT & number of tokens after stopword removal \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The database holds what is shown to the user; the in-memory index holds what is needed to find and
+rank documents. This split keeps query processing in memory and limits database work to one query
+per results page.
+
+\section{API Reference}
+
+\begin{table}[H]
+\centering
+\caption{Endpoints}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Endpoint & Description \\
+\midrule
+\texttt{GET /search?q=\&page=1\&size=10} & ranked results with snippets, total count, time in ms and optional corrected query; \texttt{size} between 1 and 100 \\
+\texttt{GET /autocomplete?prefix=\&limit=8} & up to \texttt{limit} (1--50) completions, most frequent first \\
+\texttt{GET /document/\{id\}?q=} & full document with highlighted query terms; 404 if missing \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{lstlisting}[numbers=none]
+GET /search?q=oyl prise&size=1
+{
+  "results": [{
+    "id": 9720,
+    "title": "Exxon <XON> Cuts Heating Oil Barge Price",
+    "snippet": "EXXON &lt;XON> CUTS HEATING <mark>OIL</mark> BARGE <mark>PRICE</mark> ...",
+    "score": 12.293,
+    "url": "reuters://training/834"
+  }],
+  "total": 484, "page": 1, "size": 1, "time_ms": 8.35,
+  "corrected_query": "oil price"
+}
+\end{lstlisting}
+
+\section{User Interface}
+The React interface (Figure~\ref{fig:ui}) provides a search box with debounced autocomplete, a
+syntax help popover, example queries, result cards with highlighted snippets, a ``showing results
+for'' notice when a query is corrected, pagination, and a modal document viewer.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{../screenshots/02-autocomplete.png}\\[2pt]
+{\small (a) Autocomplete}
+\end{minipage}\hfill
+\begin{minipage}{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{../screenshots/04-spell-correction.png}\\[2pt]
+{\small (b) Spell correction}
+\end{minipage}\\[8pt]
+\begin{minipage}{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{../screenshots/05-phrase-exclusion.png}\\[2pt]
+{\small (c) Exact phrase with exclusion}
+\end{minipage}\hfill
+\begin{minipage}{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{../screenshots/07-document.png}\\[2pt]
+{\small (d) Document viewer}
+\end{minipage}
+\caption{The Searchr interface running on the full Reuters corpus.}
+\label{fig:ui}
+\end{figure}
+
+\section{Testing and Quality}
+
+\begin{table}[H]
+\centering
+\caption{Test suite}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Metric & Value \\
+\midrule
+Tests (unit + API integration) & 108, all passing \\
+Statement coverage & 98\% (520 statements, 8 not covered) \\
+Mutation testing (\texttt{bm25}, \texttt{boolean\_query}, \texttt{trie}) & 202 of 214 mutants killed \\
+Continuous integration & GitHub Actions on every push (Python 3.13) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Unit tests cover each module in isolation, including randomised comparisons of the two-pointer
+algorithms against Python set operations. Integration tests run the real FastAPI application
+against a small in-memory index and a fake database cursor, which also lets them assert behaviour
+such as ``one database query per page'' and ``ranked order survives unordered rows''. Each fixed
+defect has a regression test that fails on the old code.
+
+\begin{table}[H]
+\centering
+\caption{Defects found and fixed}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Defect & Fix \\
+\midrule
+Spell correction chose the most frequent word, not the closest (``oyl prise'' $\rightarrow$ ``one price'') & rank by edit distance first; correct raw words before stemming \\
+Suggestions showed internal stems (``compani studi'') & show the user's own words \\
+Misspelled exclusions were corrected (\texttt{-cofee} removed 219 ``corp'' articles) & never correct excluded words \\
+One SQL query per result; full sort of all matches & single \texttt{ANY(...)} query; heap top-K \\
+Titles displayed as ``Exxon \&Lt;Xon>'' and ``Fed'S'' & decode HTML entities; word-aware title case \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Performance}
+
+\begin{table}[H]
+\centering
+\caption{Corpus and index}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Documents & 10,788 \\
+Vocabulary (stemmed terms) & 21,521 \\
+Average document length & 80.8 tokens \\
+Index build time & about 6 s \\
+Serialized index size & 15.6 MB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{End-to-end search latency with local PostgreSQL 16 (60 runs per query, page size 10)}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Query & Median & p95 \\
+\midrule
+\texttt{trade deficit japan} & 2.4 ms & 3.1 ms \\
+\texttt{oil} & 1.4 ms & 1.7 ms \\
+\texttt{market} & 1.7 ms & 1.9 ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+These figures exclude HTTP and network time; the interface reports about 10 ms per search
+including the HTTP round trip on the development machine.
+
+\section{Limitations and Future Scope}
+
+\subsection{Limitations}
+\begin{itemize}
+  \item The whole index is held in memory and rebuilt from scratch; there are no incremental updates.
+  \item A typo that occurs repeatedly inside the corpus is treated as a real word: ``goverment''
+        appears 8 times in Reuters, so it is not corrected.
+  \item The phrase bonus is an unscaled addition to BM25 and was not tuned against relevance judgments.
+  \item Ranking quality has not been measured with labelled queries (e.g.\ NDCG, MRR).
+\end{itemize}
+
+\subsection{Future Scope}
+\begin{itemize}
+  \item Posting-list compression (delta and variable-byte encoding) and an on-disk index.
+  \item Relevance evaluation with a labelled query set, and tuning of $k_1$, $b$ and the phrase bonus.
+  \item Semantic retrieval with embeddings, combined with BM25 (hybrid search).
+  \item A larger corpus and a remote database, measured over HTTP.
+\end{itemize}
+
+\end{document}
