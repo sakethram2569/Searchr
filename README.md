@@ -4,7 +4,7 @@
 
 A full-text search engine built from scratch — no Elasticsearch, no Lucene, no Solr.
 
-Searchr implements its own inverted index, BM25 ranking, Boolean query processing, positional phrase matching, Trie-based autocomplete and edit-distance spell correction.
+Searchr implements its own inverted index, BM25 ranking, Boolean query processing, positional phrase matching, Trie-based autocomplete and edit-distance spell correction. An **Ask** mode answers plain-English questions with cited sources, using hybrid retrieval (BM25 + LSA semantic search, fused with Reciprocal Rank Fusion), evaluated offline on the Reuters topic labels.
 
 Built using **Python, FastAPI, PostgreSQL and React**, Searchr explores the fundamental algorithms and engineering decisions behind information retrieval systems.
 
@@ -21,6 +21,8 @@ The project also includes a dedicated software-testing and performance-engineeri
 | ![Autocomplete suggestions for "petro"](docs/screenshots/02-autocomplete.png) | ![Query "oyl prise" corrected to "oil price"](docs/screenshots/04-spell-correction.png) |
 | **Exact phrase with exclusion** | **Document viewer** |
 | ![Results for "interest rates" -japan](docs/screenshots/05-phrase-exclusion.png) | ![Full document with highlighted terms](docs/screenshots/07-document.png) |
+| **Ask: answer with citations** | **Ask: citation opens the source** |
+| ![Cited answer to "why were coffee export quotas suspended"](docs/screenshots/10-ask-answer.png) | ![Clicking a citation opens the source article](docs/screenshots/11-ask-citation.png) |
 
 ---
 
@@ -45,9 +47,18 @@ The project also includes a dedicated software-testing and performance-engineeri
 - **Highlighted Snippets:** Selects text windows that maximize query-term coverage.
 - **Document Highlighting:** Highlights matching terms in retrieved documents.
 
+### Ask: Hybrid Retrieval and Cited Answers
+
+- **Dense retrieval (LSA):** TF-IDF matrix factored with truncated SVD into 256 dimensions, cosine similarity on unit vectors. Finds articles that use different words for the same idea ("takeover" vs "acquisition"). Runs fully offline, no model download.
+- **Hybrid fusion:** BM25 and dense rankings combined with Reciprocal Rank Fusion (k = 60). It uses only ranks, so unbounded BM25 scores and cosine similarities need no normalisation.
+- **Cited answers:** with a `GROQ_API_KEY`, an LLM answers from the numbered sources only. Citations to sources that do not exist are removed and reported. Without a key, or if the call fails, an extractive answer quotes the sources' best sentences by query-term IDF, so nothing is made up.
+- **Duplicate removal:** Reuters often sent the same story twice. Repeated headlines are dropped so they do not take up source slots.
+- **Measured, not assumed:** see the evaluation below. Fusion helps topical questions but hurts exact lookups, so `/search` stays BM25-only.
+
 ### Frontend
 
-- React-based search interface.
+- React-based search interface, with Search and Ask modes.
+- Ask mode renders citations as buttons that open the source article.
 - Debounced autocomplete.
 - Pagination.
 - Light and dark theme support.
@@ -165,6 +176,17 @@ Returns prefix-based autocomplete suggestions.
 | `prefix` | String | Required | Search prefix |
 | `limit` | Integer | 8 | Between 1 and 50 |
 
+### `GET /ask`
+
+Answers a natural-language question from the corpus with numbered citations.
+
+| Parameter | Type | Default | Constraint |
+|---|---|---:|---|
+| `q` | String | Required | Question |
+| `k` | Integer | 5 | Number of sources, between 1 and 10 |
+
+The response includes `mode` (`llm` or `extractive`), the `answer`, `invalid_citations` removed from an LLM answer, the spell-corrected question if any, and the `sources`, each with its rank in the BM25 list and in the dense list. Latency for one question repeated 60 times on a Windows laptop: median **22.9 ms** (p95 28.6 ms) in extractive mode, measured inside the handler with local PostgreSQL.
+
 ### `GET /document/{doc_id}`
 
 Retrieves a document and its highlighted content.
@@ -202,6 +224,8 @@ Searchr/
 │   ├── tests/
 │   │   │
 │   │   ├── unit/
+│   │   │   ├── test_answer.py      # Sentence splitting, extractive answers,
+│   │   │   │                       # citation checks, LLM call with fake HTTP
 │   │   │   ├── test_bm25.py        # BM25 IDF, scoring, normalization,
 │   │   │   │                       # unknown terms and missing postings
 │   │   │   ├── test_boolean.py     # Intersection, union, subtraction,
@@ -210,6 +234,8 @@ Searchr/
 │   │   │   │                       # Randomized comparison against independent
 │   │   │   │                       # set-based reference implementations
 │   │   │   │                       # and pointer-traversal complexity checks
+│   │   │   ├── test_dense.py       # LSA index: related words, unit vectors,
+│   │   │   │                       # save/load
 │   │   │   ├── test_indexer.py     # Index construction, term positions,
 │   │   │   │                       # document frequencies, serialization
 │   │   │   │                       # and empty-corpus handling
@@ -222,6 +248,7 @@ Searchr/
 │   │   │   │                       # comparison against a brute-force reference
 │   │   │   ├── test_query_parser.py
 │   │   │   │                       # Quoted phrases, exclusions and free text
+│   │   │   ├── test_retrieval.py   # RRF hand calculation, OR-style BM25
 │   │   │   ├── test_snippet.py     # Sliding-window snippet generation
 │   │   │   │                       # and position-based highlighting
 │   │   │   ├── test_spellcheck.py  # BFS spell correction, edit operations,
@@ -231,10 +258,11 @@ Searchr/
 │   │   │                           # limits and autocomplete edge cases
 │   │   │
 │   │   └── integration/
-│   │       └── test_api.py         # FastAPI TestClient integration tests:
+│   │       ├── test_api.py         # FastAPI TestClient integration tests:
 │   │                               # search, pagination, autocomplete,
 │   │                               # phrases, exclusions, spell correction,
 │   │                               # highlighting and HTTP error responses
+│   │       └── test_ask.py         # /ask end to end, with and without dense.pkl
 │   │
 │   ├── download_data.py            # Downloads NLTK Reuters corpus and required
 │   │                               # linguistic resources
@@ -263,6 +291,12 @@ Searchr/
 │   │                               # supports insertion, deletion and substitution
 │   ├── snippet.py                  # Sliding-window snippet generation and
 │   │                               # full-document position-based highlighting
+│   ├── dense.py                    # LSA dense index: TF-IDF + truncated SVD,
+│   │                               # cosine search, save/load
+│   ├── retrieval.py                # bm25_rank (OR), dense_rank, rrf_fuse
+│   ├── answer.py                   # Cited answers: LLM (Groq) with citation
+│   │                               # check, extractive fallback
+│   ├── evaluate_retrieval.py       # Offline BM25 vs dense vs hybrid evaluation
 │   ├── main.py                     # FastAPI application; loads index.pkl and
 │   │                               # PostgreSQL connection pool at startup
 │   │                               # GET /search, /autocomplete, /document/{id}
@@ -366,19 +400,23 @@ Latest verified local result:
 
 | Metric | Result |
 |---|---:|
-| Total tests passed | **108** |
-| Statements measured | 520 |
-| Statements not covered | 8 |
+| Total tests passed | **133** |
+| Statements measured | 705 |
+| Statements not covered | 15 |
 | Overall statement coverage | **98%** |
 
-Six modules achieved 100% statement coverage:
+Eight modules achieved 100% statement coverage:
 
 - `bm25.py`
 - `boolean_query.py`
+- `dense.py`
 - `main.py`
 - `query_parser.py`
+- `retrieval.py`
 - `tokenizer.py`
 - `trie.py`
+
+The Ask feature adds 25 tests: the LSA index (it must rank "acquisition" articles above coffee articles for the query "takeover", with no shared word), RRF against a hand calculation, OR-style BM25 ranking, sentence splitting around "U.S." and "Corp.", citation checking, the LLM request (with a fake HTTP client, no network), fallback when the LLM fails, and `/ask` end to end with and without a dense index.
 
 Coverage is measured using `pytest-cov`.
 
@@ -523,6 +561,28 @@ The database ran on the same machine, so these numbers exclude network latency, 
 
 ---
 
+### 8.3 Retrieval Quality: BM25 vs Dense vs Hybrid
+
+`evaluate_retrieval.py` compares the three retrievers on two test sets built from the Reuters corpus.
+
+- **Topic questions (20):** a natural question per Reuters topic label (for example `acq` → "company takeover bid and merger agreement"). An article is relevant if editors gave it that label.
+- **Known-item search (500):** the headline is removed from a random article and used as the query. Exactly one article is correct.
+
+| Retriever | Topic P@10 | Topic R@100 | Known-item MRR@10 | Known-item R@10 |
+|---|---:|---:|---:|---:|
+| BM25 | 0.965 | 0.430 | **0.576** | **0.702** |
+| Dense (LSA) | 0.970 | **0.458** | 0.286 | 0.454 |
+| Hybrid (RRF) | **0.985** | 0.451 | 0.400 | 0.584 |
+
+What this shows:
+
+- On topic questions, hybrid gives the best precision@10 (0.985 vs 0.965) and dense finds the most relevant articles in the top 100.
+- On exact headline lookup, BM25 wins clearly. LSA compresses each article into 256 numbers and loses the exact word evidence that pins down one specific article. Fusing it in drops MRR from 0.576 to 0.400.
+- Down-weighting the dense ranker does not fix this. With weight 0.25 MRR is still 0.475. RRF's scores are so close together near the top that even small dense evidence reorders BM25's best results.
+- So **`/search` (keyword lookup) stays BM25-only and `/ask` (questions) uses hybrid retrieval.**
+
+Caveats: 20 topic questions is a small set, and topic labels are a coarse relevance judgement. Results are in [docs/retrieval_eval.json](docs/retrieval_eval.json).
+
 ## 9. Continuous Integration
 
 GitHub Actions is used to automatically run backend tests when code is pushed to the repository or a pull request is opened against `main`.
@@ -601,6 +661,15 @@ The process:
 2. Loads the documents into PostgreSQL.
 3. Reads the documents back and constructs the inverted index.
 4. Serializes the index into `index.pkl`.
+5. Builds the dense (LSA) index into `dense.pkl` for `/ask` (about 7 seconds).
+
+Optional: set `GROQ_API_KEY` in `.env` to get LLM-written answers in Ask mode. Without it, Ask mode returns extractive answers.
+
+To reproduce the retrieval evaluation (no database needed, about 50 seconds):
+
+```powershell
+python evaluate_retrieval.py
+```
 
 ### Step 5: Start the Backend
 
@@ -691,6 +760,9 @@ A typo that occurs repeatedly inside the corpus itself is treated as a real word
 
 Potential areas of further work:
 
+- Replace LSA with neural sentence embeddings and re-run `evaluate_retrieval.py` to measure the difference.
+- Route queries automatically: BM25 for exact lookups, hybrid for questions.
+- Evaluate answer faithfulness (does every cited sentence support its claim?), not just retrieval.
 - Benchmark the search pipeline over HTTP against a remote PostgreSQL database.
 - Use a diverse corpus and representative query distributions for performance testing.
 - Introduce concurrent-load and stress testing.

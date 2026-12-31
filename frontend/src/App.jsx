@@ -15,6 +15,9 @@ function App() {
   const [selectedDoc, setSelectedDoc] = useState(null);
   const [docLoading, setDocLoading] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [mode, setMode] = useState("search"); // "search" or "ask"
+  const [askResult, setAskResult] = useState(null);
+  const [asking, setAsking] = useState(false);
   const debounceRef = useRef(null);
   const helpRef = useRef(null);
 
@@ -33,11 +36,38 @@ function App() {
     setActiveQuery(searchQuery);
   };
 
+  const runAsk = async (question) => {
+    if (!question.trim()) return;
+    setAsking(true);
+    try {
+      const res = await api.get("/ask", { params: { q: question, k: 5 } });
+      setAskResult(res.data);
+      setActiveQuery(question);
+    } finally {
+      setAsking(false);
+    }
+  };
+
   const handleSearch = (e) => {
     e.preventDefault();
     setShowSuggestions(false);
-    runSearch(query, 1);
+    if (mode === "ask") runAsk(query);
+    else runSearch(query, 1);
   };
+
+  // Turn "... quotas [2]." into text with clickable citation buttons.
+  const renderAnswer = (text, sources) =>
+    text.split(/(\[\d+\])/).map((part, i) => {
+      const m = part.match(/^\[(\d+)\]$/);
+      const src = m && sources.find((s) => s.n === Number(m[1]));
+      return src ? (
+        <button key={i} className="cite" onClick={() => openDocument(src.id)} title={src.title}>
+          {m[1]}
+        </button>
+      ) : (
+        <span key={i}>{part}</span>
+      );
+    });
 
   const handleChange = (e) => {
     const value = e.target.value;
@@ -49,6 +79,7 @@ function App() {
       setShowSuggestions(false);
       return;
     }
+    if (mode === "ask") return; // no word autocomplete for full questions
     debounceRef.current = setTimeout(async () => {
       const res = await api.get("/autocomplete", { params: { prefix: value, limit: 8 } });
       setSuggestions(res.data.suggestions);
@@ -105,6 +136,19 @@ function App() {
   return (
     <div className="app">
       <h1>Searchr</h1>
+      <div className="mode-tabs" role="tablist">
+        {["search", "ask"].map((m) => (
+          <button
+            key={m}
+            role="tab"
+            aria-selected={mode === m}
+            className={mode === m ? "active" : ""}
+            onClick={() => setMode(m)}
+          >
+            {m === "search" ? "Search" : "Ask"}
+          </button>
+        ))}
+      </div>
       <form onSubmit={handleSearch} className="search-form">
         <div className="input-wrap">
           <input
@@ -115,7 +159,7 @@ function App() {
               suggestions.length > 0 && setShowSuggestions(true);
             }}
             onBlur={() => setTimeout(() => setShowSuggestions(false), 100)}
-            placeholder="Search Reuters news articles..."
+            placeholder={mode === "ask" ? "Ask a question about the news..." : "Search Reuters news articles..."}
             autoComplete="off"
           />
           {showSuggestions && (
@@ -129,6 +173,7 @@ function App() {
           )}
         </div>
 
+        {mode === "search" && (
         <div className="syntax-help" ref={helpRef}>
           <button
             type="button"
@@ -154,11 +199,48 @@ function App() {
             </div>
           )}
         </div>
+        )}
 
-        <button type="submit">Search</button>
+        <button type="submit">{mode === "ask" ? (asking ? "..." : "Ask") : "Search"}</button>
       </form>
 
-      {!meta ? (
+      {mode === "ask" ? (
+        askResult ? (
+          <div className="answer-card">
+            <p className="meta">
+              {askResult.mode === "llm" ? "LLM answer" : "Extractive answer (quoted from sources)"} in{" "}
+              {askResult.time_ms}ms
+              {askResult.corrected_query && ` (for "${askResult.corrected_query}")`}
+            </p>
+            <p className="answer-text">{renderAnswer(askResult.answer, askResult.sources)}</p>
+            <ol className="sources">
+              {askResult.sources.map((s) => (
+                <li key={s.id} onClick={() => openDocument(s.id)}>
+                  <span className="source-title">{s.title}</span>
+                  <span className="source-ranks">
+                    BM25 #{s.bm25_rank ?? "-"} · dense #{s.dense_rank ?? "-"}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : (
+          <div className="empty-tips">
+            <p className="empty-tips-heading">Ask in plain English</p>
+            <p>
+              Answers come only from the retrieved articles, with numbered citations. Retrieval
+              combines BM25 with a semantic (LSA) index.
+            </p>
+            <div className="example-chips">
+              {["why were coffee export quotas suspended", "what did OPEC decide about oil output"].map((q) => (
+                <button key={q} type="button" onClick={() => { setQuery(q); runAsk(q); }}>
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        )
+      ) : !meta ? (
         <div className="empty-tips">
           <p className="empty-tips-heading">Search tips</p>
           <p>
@@ -190,6 +272,7 @@ function App() {
         </p>
       )}
 
+      {mode === "search" && (<>
       <ul className="results">
         {results.map((r) => (
           <li key={r.id} onClick={() => openDocument(r.id)}>
@@ -212,6 +295,7 @@ function App() {
           </button>
         </div>
       )}
+      </>)}
 
       {selectedDoc && (
         <div className="modal-overlay" onClick={closeDocument}>
