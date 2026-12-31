@@ -47,6 +47,7 @@ jobs:
             --cov=ingest \
             --cov=main \
             --cov=query_parser \
+            --cov=retrieval \
             --cov=snippet \
             --cov=spellcheck \
             --cov=tokenizer \
