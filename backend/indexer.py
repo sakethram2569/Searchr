@@ -36,6 +36,19 @@ def build_index():
     conn.close()
 
     print(f"Loaded {len(rows)} documents from Postgres. Tokenizing + indexing...")
+    data = build_index_from_rows(rows)
+    with open("index.pkl", "wb") as f:
+        pickle.dump(data, f)
+    size_mb = os.path.getsize("index.pkl") / (1024 * 1024)
+    print(f"Saved index.pkl ({size_mb:.1f} MB)")
+
+    return data
+
+
+def build_index_from_rows(rows):
+    """Build the inverted index from (doc_id, content) pairs. Kept separate
+    from build_index() so tests and the offline evaluation can index a
+    corpus without a database."""
 
     inverted_index = defaultdict(list)
     doc_lengths = {}
@@ -93,12 +106,6 @@ def build_index():
         "term_display_form": term_display_form,          # <-- CHANGED: new key
         "surface_vocab": surface_vocab,
     }
-    with open("index.pkl", "wb") as f:
-        pickle.dump(data, f)
-
-    size_mb = os.path.getsize("index.pkl") / (1024 * 1024)
-    print(f"Saved index.pkl ({size_mb:.1f} MB)")
-
     return data
 
 
