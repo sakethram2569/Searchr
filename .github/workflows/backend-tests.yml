@@ -40,6 +40,7 @@ jobs:
       - name: Run tests and measure coverage
         run: |
           python -m pytest -q \
+            --cov=answer \
             --cov=bm25 \
             --cov=boolean_query \
             --cov=dense \

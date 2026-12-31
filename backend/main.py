@@ -23,6 +23,9 @@ from trie import Trie
 from spellcheck import spellcheck_with_distance
 from snippet import generate_snippet, highlight_full_content
 from query_parser import parse_query
+from dense import DenseIndex
+from retrieval import bm25_rank, dense_rank, rrf_fuse
+from answer import answer as make_answer
 
 load_dotenv()
 
@@ -70,6 +73,9 @@ async def lifespan(app: FastAPI):
     state["word_trie"] = word_trie
     state["word_to_stem"] = word_to_stem
     state["term_doc_freq"] = data["term_doc_freq"]
+
+    # Dense index for /ask. Optional: without it /ask falls back to BM25 only.
+    state["dense"] = DenseIndex.load("dense.pkl") if os.path.exists("dense.pkl") else None
 
     state["db_pool"] = pg_pool.SimpleConnectionPool(1, 5, **DB)
 
@@ -324,3 +330,63 @@ def get_document(doc_id: int, q: str = ""):
         content = highlight_full_content(content, term_positions)
 
     return {"title": title, "content": content}
+
+
+@app.get("/ask")
+def ask(q: str, k: int = Query(default=5, ge=1, le=10)):
+    """Answer a natural-language question from the corpus, citing sources.
+
+    Retrieval is hybrid: BM25 and dense (LSA) rankings fused with Reciprocal
+    Rank Fusion. On our evaluation (docs/retrieval_eval.json) fusion raised
+    precision@10 on topic questions but lowered MRR on exact headline lookup,
+    so /search stays BM25-only and only /ask uses fusion.
+    """
+    start_time = time.time()
+    terms, shown, corrected = resolve_words(q)
+    question = " ".join(shown) if corrected else q
+
+    depth = 100  # fuse deeper lists than we return
+    lexical = bm25_rank(terms, state, state["idf"], depth)
+    semantic = dense_rank(question, state.get("dense"), depth)
+    # Fuse more than k so there is room to drop duplicates below.
+    fused = rrf_fuse([lexical, semantic], top=3 * k) if semantic else lexical[:3 * k]
+    candidate_ids = [doc_id for doc_id, _ in fused]
+
+    conn = state["db_pool"].getconn()
+    try:
+        cur = conn.cursor()
+        rows = {}
+        if candidate_ids:
+            cur.execute("SELECT id, title, content, url FROM documents WHERE id = ANY(%s)", (candidate_ids,))
+            rows = {row[0]: row[1:] for row in cur.fetchall()}
+        cur.close()
+    finally:
+        state["db_pool"].putconn(conn)
+
+    # Reuters often ran the same story twice. Keep the first copy of each
+    # headline so duplicates do not take up source slots.
+    sources, seen_titles = [], set()
+    for doc_id in candidate_ids:
+        if doc_id not in rows or rows[doc_id][0].lower() in seen_titles:
+            continue
+        seen_titles.add(rows[doc_id][0].lower())
+        title, content, url = rows[doc_id]
+        sources.append({"n": len(sources) + 1, "id": doc_id, "title": title, "content": content, "url": url})
+        if len(sources) == k:
+            break
+    result = make_answer(question, sources, state["idf"])
+    lexical_rank = {d: r for r, (d, _) in enumerate(lexical, start=1)}
+    semantic_rank = {d: r for r, (d, _) in enumerate(semantic, start=1)}
+    return {
+        **result,
+        "question": question,
+        "corrected_query": question if corrected else None,
+        "sources": [
+            {"n": s["n"], "id": s["id"], "title": s["title"], "url": s["url"],
+             # Where each retriever ranked this source (None = not in its top 100).
+             # Fusion can promote a document neither ranked first.
+             "bm25_rank": lexical_rank.get(s["id"]), "dense_rank": semantic_rank.get(s["id"])}
+            for s in sources
+        ],
+        "time_ms": round((time.time() - start_time) * 1000, 2),
+    }
