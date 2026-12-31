@@ -42,6 +42,19 @@ def build_index():
     size_mb = os.path.getsize("index.pkl") / (1024 * 1024)
     print(f"Saved index.pkl ({size_mb:.1f} MB)")
 
+    # Dense (semantic) index for /ask. Built from the same rows so its doc ids
+    # match the inverted index exactly.
+    from dense import DenseIndex
+    start = time.time()
+    try:
+        dense = DenseIndex().fit([content for _, content in rows], [doc_id for doc_id, _ in rows])
+    except ValueError as exc:
+        # Too few documents to learn anything (e.g. an empty table). /ask
+        # then runs on BM25 alone, which is what happens when dense.pkl is missing.
+        print(f"Skipped dense index: {exc}")
+        return data
+    dense.save("dense.pkl")
+    print(f"Built dense index ({dense.dims} dims) in {time.time() - start:.1f}s, saved dense.pkl")
     return data
 
 

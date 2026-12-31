@@ -42,6 +42,7 @@ jobs:
           python -m pytest -q \
             --cov=bm25 \
             --cov=boolean_query \
+            --cov=dense \
             --cov=indexer \
             --cov=ingest \
             --cov=main \
